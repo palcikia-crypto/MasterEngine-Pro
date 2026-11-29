@@ -36,6 +36,14 @@ function ensureWorker() {
       blobs = {};
       for (const [p, buf] of Object.entries(m.files)) blobs[p] = buf;
       lastRes = m.res;
+      idbDel("pending");
+      const keep = {};
+      for (const [p2, buf2] of Object.entries(m.files)) {
+        if (p2 === "/session/mastered.wav" || p2 === "/session/original.wav" || p2 === "/session/stem_mix.wav") keep[p2] = buf2;
+        else if (nSamples <= 44100 * 90) keep[p2] = buf2;
+      }
+      idbPut("last", { fileName: fileName, ts: Date.now(), res: m.res, files: keep, input: lastInputFile && lastInputFile.size <= 52428800 ? lastInputFile : null });
+      const rb = $("#resumeBtn"); if (rb) rb.style.display = "none";
       processing = false;
       stopProgress();
       releaseWake();
@@ -98,6 +106,21 @@ window.addEventListener("beforeinstallprompt", (e) => {
   deferredPrompt = e;
   if (installBtn) installBtn.style.display = "inline-block";
 });
+const resumeBtn2 = $("#resumeBtn");
+if (resumeBtn2) resumeBtn2.onclick = async () => {
+  if (!pendingRestore) return;
+  resumeBtn2.disabled = true;
+  try {
+    const o = pendingRestore.opts || {};
+    const pe = $("#profile"); if (pe) pe.value = o.profile || "auto";
+    const ie = $("#intensity"); if (ie) ie.value = o.intensity != null ? String(Math.round(o.intensity * 100)) : "100";
+    const iv = $("#intensityVal"); if (iv) iv.textContent = (ie ? ie.value : 100) + "%";
+    const wc = $("#widthCtl"); if (wc) wc.value = o.widthScale != null ? String(Math.round(o.widthScale * 100)) : "100";
+    const wv = $("#widthVal"); if (wv) wv.textContent = (wc ? wc.value : 100) + "%";
+    const sc = $("#stemsOn"); if (sc) sc.checked = !!o.stems;
+    await load(pendingRestore.file);
+  } finally { resumeBtn2.disabled = false; }
+};
 if (installBtn) installBtn.onclick = async () => {
   if (!deferredPrompt) return;
   try { deferredPrompt.prompt(); await deferredPrompt.userChoice; } catch (_) {}
@@ -105,10 +128,99 @@ if (installBtn) installBtn.onclick = async () => {
   installBtn.style.display = "none";
 };
 
+// v2.3: сессии в IndexedDB — результат переживает закрытие/вылет приложения
+let lastInputFile = null, pendingRestore = null;
+const idb = {
+  db: null,
+  open() {
+    return new Promise((res) => {
+      try {
+        if (!("indexedDB" in window)) return res(null);
+        const rq = indexedDB.open("masterengine-sessions", 1);
+        rq.onupgradeneeded = () => { try { rq.result.createObjectStore("kv"); } catch (_) {} };
+        rq.onsuccess = () => { idb.db = rq.result; res(rq.result); };
+        rq.onerror = () => res(null);
+        rq.onblocked = () => res(null);
+      } catch (_) { res(null); }
+    });
+  },
+  put(key, val) {
+    return new Promise((res) => {
+      if (!idb.db) return res(false);
+      try {
+        const tx = idb.db.transaction("kv", "readwrite");
+        tx.objectStore("kv").put(val, key);
+        tx.oncomplete = () => res(true);
+        tx.onerror = () => res(false);
+        tx.onabort = () => res(false);
+      } catch (_) { res(false); }
+    });
+  },
+  get(key) {
+    return new Promise((res) => {
+      if (!idb.db) return res(null);
+      try {
+        const tx = idb.db.transaction("kv", "readonly");
+        const rq = tx.objectStore("kv").get(key);
+        rq.onsuccess = () => res(rq.result || null);
+        rq.onerror = () => res(null);
+      } catch (_) { res(null); }
+    });
+  },
+  del(key) {
+    return new Promise((res) => {
+      if (!idb.db) return res(false);
+      try {
+        const tx = idb.db.transaction("kv", "readwrite");
+        tx.objectStore("kv").delete(key);
+        tx.oncomplete = () => res(true);
+        tx.onerror = () => res(false);
+      } catch (_) { res(false); }
+    });
+  },
+};
+async function rebuildAudio(file) {
+  try {
+    const buf = await file.arrayBuffer();
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const ab = await ctx.decodeAudioData(buf);
+    if (ctx.close) ctx.close();
+    sr = ab.sampleRate; nSamples = ab.length; fileName = file.name;
+    const L = ab.getChannelData(0), R = ab.numberOfChannels > 1 ? ab.getChannelData(1) : L;
+    const interleaved = new Float32Array(nSamples * 2);
+    interleaved.set(L, 0); interleaved.set(R, nSamples);
+    audioData = { copy: interleaved.slice(), duration: ab.duration };
+  } catch (_) {}
+}
+async function restoreSession() {
+  try {
+    await idb.open();
+    const last = await idb.get("last");
+    if (last && last.res && last.files) {
+      const keepStems = last.res.stems && Object.keys(last.res.stems).every(k => last.files["/session/stem_" + k + ".wav"] && last.files["/session/stemm_" + k + ".wav"]);
+      if (!keepStems) last.res.stems = null;
+      last.res.remix = false;
+      lastRes = last.res;
+      blobs = {};
+      for (const [p, buf] of Object.entries(last.files)) blobs[p] = buf;
+      fileName = last.fileName || "track";
+      status("Вернул прошлую сессию: «" + fileName + "» — можно слушать и качать", false, true, 100);
+      try { show(); } catch (_) {}
+      if (last.input) { lastInputFile = last.input; rebuildAudio(last.input); }
+    }
+    const pend = await idb.get("pending");
+    if (pend && pend.file) {
+      pendingRestore = pend;
+      const rb = $("#resumeBtn"); if (rb) rb.style.display = "inline-block";
+    }
+  } catch (_) {}
+}
+
 async function load(file) {
   if (!ready) return;
   try {
     fileName = file.name;
+    lastInputFile = file;
     drop.classList.add("lock");
     const myBeat = ++beat;
     status("Декодирую " + file.name + "…", false, false, 4);
@@ -136,6 +248,7 @@ async function load(file) {
     if (nSamples > 44100 * 240 || memGB <= 2) iters = 3;
     else if (IS_MOBILE || nSamples > 44100 * 90 || memGB <= 4) iters = 4;
     const pf = readProfile();
+    idbPut("pending", { fileName: file.name, ts: Date.now(), file, opts: { profile: pf.profile, intensity: pf.intensity, widthScale: pf.widthScale, stems, iters } });
     status("Мастерю «" + file.name + "» " + Math.round(ab.duration) + "s · профиль: " + pf.profile + (stemsTooLong ? " (дорожки отключил: трек длинный, не влезет в память телефона)" : "") + "…", false, false, 8);
     worker.postMessage({ t: "load", buf: interleaved.buffer, n: nSamples, sr, stems, iters, profile: pf.profile, intensity: pf.intensity, widthScale: pf.widthScale }, [interleaved.buffer]);
     if (progressTimer) clearInterval(progressTimer);
@@ -398,3 +511,6 @@ async function spectrum() {
   } catch (e) { /* спектр — косметика */ }
 }
 
+
+// v2.3: восстановить прошлую сессию, если она была
+restoreSession();
