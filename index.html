@@ -146,6 +146,10 @@ footer a{color:var(--dim)}
         <option value="club">Клуб / плотный</option>
       </select>
     </label>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--dim);font-size:13px;min-width:210px;flex:1">Стерео-база
+      <input type="range" id="widthCtl" min="80" max="130" value="100" style="flex:1;accent-color:var(--acc)">
+      <span id="widthVal" style="min-width:44px;text-align:right;font-variant-numeric:tabular-nums;color:var(--txt)">100%</span>
+    </label>
     <label style="display:flex;gap:8px;align-items:center;color:var(--dim);font-size:13px;min-width:270px;flex:1">Сила обработки
       <input type="range" id="intensity" min="30" max="150" value="100" style="flex:1;accent-color:var(--acc)">
       <span id="intensityVal" style="min-width:44px;text-align:right;font-variant-numeric:tabular-nums;color:var(--txt)">100%</span>
@@ -192,6 +196,8 @@ footer a{color:var(--dim)}
 
 <div class="card" id="stemsCard" style="display:none">
   <h3><span class="n">5</span> Мастеринг по дорожкам</h3>
+  <div id="mixerBox" style="margin-bottom:14px"></div>
+  <audio id="mixAu" controls preload="metadata" style="width:100%;margin-bottom:12px"></audio>
   <div id="stemsList"></div>
 </div>
 

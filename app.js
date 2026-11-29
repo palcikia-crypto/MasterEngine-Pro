@@ -41,6 +41,12 @@ function ensureWorker() {
       releaseWake();
       status("Готово! Жми A ⇄ B и слушай разницу в наушниках. loss = " + m.res.loss.toFixed(2), false, true, 100);
       try { show(); } catch (err) { status("Готово, но панель не смогла показать результаты: " + (err && err.message), true); }
+    } else if (m.t === "remix_result") {
+      if (urlCache["/session/stem_mix.wav"]) { try { URL.revokeObjectURL(urlCache["/session/stem_mix.wav"]); } catch (_) {} delete urlCache["/session/stem_mix.wav"]; }
+      blobs["/session/stem_mix.wav"] = m.files["/session/stem_mix.wav"];
+      status("Стем-микс пересобрал — жми play на миксе или качай заново", false, true, 100);
+      downloads();
+      const ma = $("#mixAu"); if (ma) ma.src = blobOf("/session/stem_mix.wav");
     } else if (m.t === "error") {
       processing = false;
       stopProgress();
@@ -62,7 +68,9 @@ $("#file").onchange = e => { if (e.target.files[0]) load(e.target.files[0]); };
 // v2: профиль звука и сила обработки
 const profileEl = $("#profile"), intensityEl = $("#intensity");
 if (intensityEl) intensityEl.oninput = () => { const v = $("#intensityVal"); if (v) v.textContent = intensityEl.value + "%"; };
-const readProfile = () => ({ profile: profileEl ? profileEl.value : "auto", intensity: intensityEl ? parseInt(intensityEl.value, 10) / 100 : 1 });
+const widthCtl = $("#widthCtl");
+if (widthCtl) widthCtl.oninput = () => { const v = $("#widthVal"); if (v) v.textContent = widthCtl.value + "%"; };
+const readProfile = () => ({ profile: profileEl ? profileEl.value : "auto", intensity: intensityEl ? parseInt(intensityEl.value, 10) / 100 : 1, widthScale: widthCtl ? parseInt(widthCtl.value, 10) / 100 : 1 });
 
 // v2.1: мобильные лимиты + Wake Lock (чтобы телефон не уснул посреди рендера)
 const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
@@ -129,7 +137,7 @@ async function load(file) {
     else if (IS_MOBILE || nSamples > 44100 * 90 || memGB <= 4) iters = 4;
     const pf = readProfile();
     status("Мастерю «" + file.name + "» " + Math.round(ab.duration) + "s · профиль: " + pf.profile + (stemsTooLong ? " (дорожки отключил: трек длинный, не влезет в память телефона)" : "") + "…", false, false, 8);
-    worker.postMessage({ t: "load", buf: interleaved.buffer, n: nSamples, sr, stems, iters, profile: pf.profile, intensity: pf.intensity }, [interleaved.buffer]);
+    worker.postMessage({ t: "load", buf: interleaved.buffer, n: nSamples, sr, stems, iters, profile: pf.profile, intensity: pf.intensity, widthScale: pf.widthScale }, [interleaved.buffer]);
     if (progressTimer) clearInterval(progressTimer);
     processing = true;
     holdWake();
@@ -179,6 +187,8 @@ function show() {
   }
   drawStems();
   downloads();
+  const ma = $("#mixAu");
+  if (ma) { if (lastRes.stems) ma.src = blobOf("/session/stem_mix.wav"); else ma.removeAttribute("src"); }
   setTimeout(spectrum, 100);
   $("#stemsCard").style.display = lastRes.stems ? "block" : "none";
   $("#results").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -211,7 +221,7 @@ $("#rerun").onclick = () => {
   if (!audioData) return;
   status("Пересчитываю с твоими настройками…", false, false, 10);
   const snd = audioData.copy.slice(0, 2 * nSamples);
-  worker.postMessage({ t: "load", buf: snd.buffer, n: nSamples, sr, stems: false, iters: 5, profile: readProfile().profile, intensity: readProfile().intensity, params: lastRes ? lastRes.params : null }, [snd.buffer]);
+  worker.postMessage({ t: "load", buf: snd.buffer, n: nSamples, sr, stems: false, iters: 5, profile: readProfile().profile, intensity: readProfile().intensity, widthScale: readProfile().widthScale, params: lastRes ? lastRes.params : null }, [snd.buffer]);
 };
 
 $("#ab").onclick = () => {
@@ -224,9 +234,49 @@ $("#ab").onclick = () => {
 let isA = false;
 
 const N2RU = { drums: "🥁 Барабаны", bass: "🎸 Бас", vocals: "🎤 Вокал", other: "🎹 Остальное" };
+let stemLevels = {};
+function buildMixer() {
+  const mb = $("#mixerBox"); if (!mb) return;
+  mb.innerHTML = "";
+  if (!lastRes.stems || !lastRes.remix) { mb.style.display = "none"; return; }
+  mb.style.display = "block";
+  const h = document.createElement("div");
+  h.textContent = "Микшер: уровень каждой дорожки в стем-миксе (пересобирается на лету)"; h.style.cssText = "color:var(--dim);margin:0 0 8px;font-size:13px";
+  mb.appendChild(h);
+  stemLevels = {};
+  for (const k of Object.keys(lastRes.stems)) {
+    stemLevels[k] = 0;
+    const row = document.createElement("label");
+    row.style.cssText = "display:flex;gap:10px;align-items:center;margin:8px 0;color:var(--dim);font-size:13px";
+    const nm = document.createElement("span"); nm.textContent = N2RU[k] || k; nm.style.cssText = "min-width:110px";
+    const sl = document.createElement("input"); sl.type = "range"; sl.min = "0"; sl.max = "150"; sl.value = "100"; sl.style.cssText = "flex:1;accent-color:var(--acc)";
+    const vv = document.createElement("span"); vv.textContent = "100%"; vv.style.cssText = "min-width:44px;text-align:right;color:var(--txt);font-variant-numeric:tabular-nums";
+    let deb = null;
+    sl.oninput = () => {
+      vv.textContent = sl.value + "%";
+      stemLevels[k] = 20 * Math.log10(Math.max(1, +sl.value) / 100);
+      if (deb) clearTimeout(deb);
+      deb = setTimeout(() => {
+        status("Пересобираю стем-микс…");
+        worker.postMessage({ t: "remix", levels: Object.assign({}, stemLevels) });
+      }, 450);
+    };
+    row.append(nm, sl, vv);
+    mb.appendChild(row);
+  }
+  const rst = document.createElement("button");
+  rst.className = "sec"; rst.textContent = "↻ Уровни по умолчанию"; rst.style.cssText = "width:100%;margin-top:10px";
+  rst.onclick = () => {
+    for (const k of Object.keys(stemLevels)) stemLevels[k] = 0;
+    status("Пересобираю стем-микс…");
+    worker.postMessage({ t: "remix", levels: Object.assign({}, stemLevels) });
+  };
+  mb.appendChild(rst);
+}
 function drawStems() {
-  const L = $("#stemsList"); if (!lastRes.stems) { L.innerHTML = ""; return; }
+  const L = $("#stemsList"); if (!lastRes.stems) { L.innerHTML = ""; buildMixer(); return; }
   L.innerHTML = "";
+  buildMixer();
   for (const [k, v] of Object.entries(lastRes.stems)) {
     const d = document.createElement("div"); d.className = "stem";
     let diag = "";

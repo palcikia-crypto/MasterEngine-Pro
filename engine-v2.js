@@ -150,6 +150,8 @@
   async function enhanceStream(y, sr, prof, k, opts) {
     const stemMul = opts && opts.stemMul != null ? opts.stemMul : 1;
     const punchMul = opts && opts.punchMul != null ? opts.punchMul : 1;
+    const wScale = opts && opts.widthScale != null ? clip(+opts.widthScale, 0.7, 1.5) : 1;
+    const useGlue = !(opts && opts.noGlue);
     const n = y.n;
     const lo = prof.glassHz[0], hi = prof.glassHz[1];
     const [bHp, aHp] = E.butter2(sr, clip(lo, 10, sr * 0.49), "hp");
@@ -178,8 +180,11 @@
     const MAXU = 0.10;
     const pFL = mkEnvSt(), pSL = mkEnvSt(), pFR = mkEnvSt(), pSR = mkEnvSt();
     const cFA = envCoef(0.8, sr), cFR = envCoef(0.8, sr), cSA = envCoef(8, sr), cSR = envCoef(220, sr);
-    const wEff = 1 + (prof.width - 1) * clip(k, 0, 1.4);
+    const wEff = 1 + (prof.width * wScale - 1) * clip(k, 0, 1.4);
     const lowKeep = 1 + (prof.widthLowKeep - 1) * clip(k, 0, 1.4);
+    const GLUE_THR = -10, gLinG = 1 - 1 / 1.3;
+    const caGl = envCoef(30, sr), crGl = envCoef(400, sr);
+    let glueG = 0, glueInit = false;
     const fLow = 180, fHi = 4500;
     const [bLoHp, aLoHp] = E.butter2(sr, clip(18, 10, sr * 0.49), "hp");
     const [bLoLp, aLoLp] = E.butter2(sr, clip(fLow, 10, sr * 0.49), "lp");
@@ -194,6 +199,17 @@
       const c1 = Math.min(n, c0 + ENH_CHUNK);
       for (let i = c0; i < c1; i++) {
         let l = y.L[i], r = y.R[i];
+        if (useGlue) {
+          const al = l > 0 ? l : -l, ar = r > 0 ? r : -r;
+          const pkm = ar > al ? ar : al;
+          const o = 8.685889638 * Math.log(pkm + EPS) - GLUE_THR;
+          const t = o <= 0 ? 0 : (o <= 6 ? gLinG * o * o / 12 : gLinG * (o - 3));
+          const tc = t > 2 ? 2 : t;
+          if (!glueInit) { glueG = tc; glueInit = true; }
+          else glueG += (tc < glueG ? caGl : crGl) * (tc - glueG);
+          const gg = Math.exp(-0.11512925464970229 * glueG);
+          l *= gg; r *= gg;
+        }
         const mid0 = (l + r) * 0.5;
         const gL = bq(fL.lp2, bLp, aLp, bq(fL.lp1, bLp, aLp, bq(fL.hp2, bHp, aHp, bq(fL.hp1, bHp, aHp, l))));
         const gR = bq(fR.lp2, bLp, aLp, bq(fR.lp1, bLp, aLp, bq(fR.hp2, bHp, aHp, bq(fR.hp1, bHp, aHp, r))));
@@ -333,7 +349,7 @@
     const y2 = best.y;
     best.y = null;
     onStatus("Профиль звука: " + prof.label + " (сила " + Math.round(k * 100) + "%)…");
-    await enhanceStream(y2, sr, prof, k, { stemMul: 1, punchMul: 1 });
+    await enhanceStream(y2, sr, prof, k, { stemMul: 1, punchMul: 1, widthScale: opts.widthScale, noGlue: opts.noGlue });
     const ft2 = E.analyze(y2, sr);
     const tgtLufs = best.p.target_lufs != null ? best.p.target_lufs : (prof.lufs != null ? prof.lufs : -14);
     let dr = clip(tgtLufs - ft2.lufs, -6, 6);
@@ -399,7 +415,7 @@
         await new Promise(r => setTimeout(r, 0));
       }
       sw32 = null;
-      await enhanceStream(y, sr, prof, k, { stemMul: 0.8, punchMul: PUNCH_MUL[name] || 1 });
+      await enhanceStream(y, sr, prof, k, { stemMul: 0.8, punchMul: PUNCH_MUL[name] || 1, widthScale: opts.widthScale, noGlue: opts.noGlue });
       E.limitTo(y, sr, -1);
       const yF = y;
       const ftF = E.analyze(yF, sr);
@@ -437,11 +453,27 @@
     main.result = res;
     return main;
   }
+  function remixStems(masters, sr, levels) {
+    const names = Object.keys(masters || {}).filter(nm => masters[nm] && masters[nm].n);
+    if (!names.length) return null;
+    const n = masters[names[0]].n;
+    const mix = E.planar32(n);
+    for (const nm of names) {
+      const g = db2lin(clip(levels && levels[nm] != null ? +levels[nm] : 0, -24, 6));
+      const m = masters[nm];
+      for (let i = 0; i < n; i++) { mix.L[i] += m.L[i] * g; mix.R[i] += m.R[i] * g; }
+    }
+    const ln = E.lufsGated(mix, sr);
+    const gn = db2lin(clip(-14 - ln, -12, 12));
+    for (let i = 0; i < n; i++) { mix.L[i] *= gn; mix.R[i] *= gn; }
+    E.limitTo(mix, sr, -1);
+    return mix;
+  }
   return {
     PROFILES, deGlassFull, classifyStem, autoStemGain,
     processAsyncV2, masterStemsAsyncV2, processFullV2,
     glassExcess, bandPass, mkEnv, widthSimple, punch, warmSat, airShelf,
-    enhanceStream,
+    enhanceStream, remixStems,
     STEM_SHARE_TARGET, STEM_GAIN_CAP,
   };
 });
