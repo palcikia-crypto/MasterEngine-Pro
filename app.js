@@ -179,6 +179,10 @@ const idb = {
     });
   },
 };
+async function idbOpen() { if (!idb.db) await idb.open(); }
+async function idbPut(key, val) { await idbOpen(); return idb.put(key, val); }
+async function idbGet(key) { await idbOpen(); return idb.get(key); }
+async function idbDel(key) { await idbOpen(); return idb.del(key); }
 async function rebuildAudio(file) {
   try {
     const buf = await file.arrayBuffer();
