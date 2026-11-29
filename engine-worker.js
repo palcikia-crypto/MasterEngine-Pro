@@ -17,26 +17,31 @@ self.onmessage = async (e) => {
     const x = E.planar32(n);
     x.L.set(f32.subarray(0, n));
     x.R.set(f32.subarray(n, 2 * n));
+    f32.fill(0);
     say("Трек принят: " + n + " семплов, " + d.sr + " Hz");
+
+    const files = {};
+    files["/session/original.wav"] = E.encodeWav(x, d.sr).buffer;
+
     const main = await V2.processFullV2(
       x, d.sr,
-      { profile: d.profile || "auto", intensity: d.intensity, params: d.params || null, stems: !!d.stems, iters: d.iters },
+      {
+        profile: d.profile || "auto", intensity: d.intensity, params: d.params || null,
+        stems: !!d.stems, iters: d.iters,
+        onStem: async (name, st) => {
+          files["/session/stem_" + name + ".wav"] = E.encodeWav(st.raw, d.sr).buffer;
+          files["/session/stemm_" + name + ".wav"] = E.encodeWav(st.master, d.sr).buffer;
+        },
+      },
       (msg, pct) => say(msg, pct == null ? null : pct)
     );
-    const files = {};
+
     const res = main.result;
-    if (d.stems) {
-      const sm = main.sm;
-      for (const name of Object.keys(sm.stems)) {
-        const st = sm.stems[name];
-        files["/session/stem_" + name + ".wav"] = E.encodeWav(st.raw, d.sr).buffer;
-        files["/session/stemm_" + name + ".wav"] = E.encodeWav(st.master, d.sr).buffer;
-      }
-      files["/session/stem_mix.wav"] = E.encodeWav(sm.mix, d.sr).buffer;
-    }
+    if (d.stems && main.sm) files["/session/stem_mix.wav"] = E.encodeWav(main.sm.mix, d.sr).buffer;
     files["/session/mastered.wav"] = E.encodeWav(main.y, d.sr).buffer;
-    files["/session/original.wav"] = E.encodeWav(x, d.sr).buffer;
     res.frames = Object.keys(files);
+
+    main.y = null; main.sm = null; x.L = null; x.R = null;
     say("Готово за " + ((Date.now() - t0) / 1000).toFixed(1) + " с.", null);
     post({ t: "result", res, files }, Object.values(files));
   } catch (err) {

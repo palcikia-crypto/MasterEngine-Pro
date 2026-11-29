@@ -1,73 +1,22 @@
-/* MasterEngine v2 — profile-based enhancement layer on top of js-engine.js.
- * Additive: does NOT modify the original engine. Loads after js-engine.js.
- * Exports MasterEngineV2 with processAsyncV2 / masterStemsAsyncV2 / processFullV2 / enhanceV2.
- */
 (function (root, factory) {
   if (typeof module !== "undefined" && module.exports) module.exports = factory();
   else root.MasterEngineV2 = factory();
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
-
-  const E = (typeof self !== "undefined" && self.MasterEngine) ||
-    (typeof require !== "undefined" && typeof require === "function" ? require("./js-engine.js") : null);
-  if (!E) throw new Error("MasterEngineV2: js-engine.js must be loaded first (module or self.MasterEngine)");
-
+  const E = (typeof self !== "undefined" && self.MasterEngine) || null;
+  if (!E) throw new Error("MasterEngineV2: js-engine.js must be loaded first");
   const EPS = 1e-12;
   const clip = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const db2lin = d => Math.pow(10, d / 20);
-
-  // ------------------------------------------------------------ profiles --
   const PROFILES = {
-    auto: {
-      name: "auto", label: "Авто (универсально)",
-      deglass: 0.5, glassHz: [2300, 3600], glassCutDb: 2.0,
-      warm: 0.15, warmEven: 0.20, airDb: 1.5, airHz: 11000,
-      punch: 0.30, width: 1.10, widthLowKeep: 0.85,
-      gains: {}, comp: null, exciterMax: 0.18, satMax: 0.45, deEssMin: null, lufs: null,
-    },
-    suno: {
-      name: "suno", label: "Suno — живой вокал",
-      deglass: 1.0, glassHz: [2200, 3600], glassCutDb: 3.2,
-      warm: 0.45, warmEven: 0.30, airDb: 2.0, airHz: 10500,
-      punch: 0.40, width: 1.18, widthLowKeep: 0.70,
-      gains: { "2000-5000": -1.0, "150-400": 0.5 }, comp: null,
-      exciterMax: 0.07, satMax: 0.50, deEssMin: 0.22, lufs: -13.5,
-    },
-    warm: {
-      name: "warm", label: "Тёплый / винтаж",
-      deglass: 0.7, glassHz: [2000, 3400], glassCutDb: 2.5,
-      warm: 0.60, warmEven: 0.35, airDb: 0.5, airHz: 10500,
-      punch: 0.25, width: 1.05, widthLowKeep: 0.75,
-      gains: { "150-400": 1.0, "2000-5000": -0.5 }, comp: [{ thr_db: -19, ratio: 2.4 }, { thr_db: -19, ratio: 2.4 }, { thr_db: -20, ratio: 2.4 }],
-      exciterMax: 0.05, satMax: 0.60, deEssMin: null, lufs: -14,
-    },
-    bright: {
-      name: "bright", label: "Яркий / воздушный",
-      deglass: 0.7, glassHz: [2400, 3800], glassCutDb: 2.2,
-      warm: 0.15, warmEven: 0.15, airDb: 3.0, airHz: 9500,
-      punch: 0.45, width: 1.22, widthLowKeep: 0.85,
-      gains: { "5000-12000": 1.0 }, comp: null,
-      exciterMax: 0.22, satMax: 0.40, deEssMin: null, lufs: -13.5,
-    },
-    club: {
-      name: "club", label: "Клуб / плотный",
-      deglass: 0.5, glassHz: [2300, 3600], glassCutDb: 1.8,
-      warm: 0.30, warmEven: 0.25, airDb: 1.5, airHz: 10500,
-      punch: 0.50, width: 1.10, widthLowKeep: 0.80,
-      gains: { "20-60": 1.0, "60-150": 0.5 }, comp: [{ thr_db: -18, ratio: 2.6 }, { thr_db: -19, ratio: 2.2 }, { thr_db: -20, ratio: 2.4 }],
-      exciterMax: 0.15, satMax: 0.55, deEssMin: null, lufs: -10.5,
-    },
+    auto: { name: "auto", label: "Авто (универсально)", deglass: 0.5, glassHz: [2300, 3600], glassCutDb: 2.0, warm: 0.15, warmEven: 0.20, airDb: 1.5, airHz: 11000, punch: 0.30, width: 1.10, widthLowKeep: 0.85, gains: {}, comp: null, exciterMax: 0.18, satMax: 0.45, deEssMin: null, lufs: null },
+    suno: { name: "suno", label: "Suno — живой вокал", deglass: 1.0, glassHz: [2200, 3600], glassCutDb: 3.2, warm: 0.45, warmEven: 0.30, airDb: 2.0, airHz: 10500, punch: 0.40, width: 1.18, widthLowKeep: 0.70, gains: { "2000-5000": -1.0, "150-400": 0.5 }, comp: null, exciterMax: 0.07, satMax: 0.50, deEssMin: 0.22, lufs: -13.5 },
+    warm: { name: "warm", label: "Тёплый / винтаж", deglass: 0.7, glassHz: [2000, 3400], glassCutDb: 2.5, warm: 0.60, warmEven: 0.35, airDb: 0.5, airHz: 10500, punch: 0.25, width: 1.05, widthLowKeep: 0.75, gains: { "150-400": 1.0, "2000-5000": -0.5 }, comp: [{ thr_db: -19, ratio: 2.4 }, { thr_db: -19, ratio: 2.4 }, { thr_db: -20, ratio: 2.4 }], exciterMax: 0.05, satMax: 0.60, deEssMin: null, lufs: -14 },
+    bright: { name: "bright", label: "Яркий / воздушный", deglass: 0.7, glassHz: [2400, 3800], glassCutDb: 2.2, warm: 0.15, warmEven: 0.15, airDb: 3.0, airHz: 9500, punch: 0.45, width: 1.22, widthLowKeep: 0.85, gains: { "5000-12000": 1.0 }, comp: null, exciterMax: 0.22, satMax: 0.40, deEssMin: null, lufs: -13.5 },
+    club: { name: "club", label: "Клуб / плотный", deglass: 0.5, glassHz: [2300, 3600], glassCutDb: 1.8, warm: 0.30, warmEven: 0.25, airDb: 1.5, airHz: 10500, punch: 0.50, width: 1.10, widthLowKeep: 0.80, gains: { "20-60": 1.0, "60-150": 0.5 }, comp: [{ thr_db: -18, ratio: 2.6 }, { thr_db: -19, ratio: 2.2 }, { thr_db: -20, ratio: 2.4 }], exciterMax: 0.15, satMax: 0.55, deEssMin: null, lufs: -10.5 },
   };
-
-  // ------------------------------------------------------------- helpers --
-  function planar64From(x) {
-    const y = E.planar64(x.n);
-    y.L.set(x.L); y.R.set(x.R);
-    return y;
-  }
-  function planar64To32(x) {
-    return { L: new Float32Array(x.L), R: new Float32Array(x.R), n: x.n };
-  }
+  function planar64From(x) { const y = E.planar64(x.n); y.L.set(x.L); y.R.set(x.R); return y; }
+  function planar64To32(x) { return { L: new Float32Array(x.L), R: new Float32Array(x.R), n: x.n }; }
   function cascade2(b, a) {
     let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
     const b0 = b[0], b1 = b[1], b2 = b[2], a1 = a[1], a2 = a[2];
@@ -98,14 +47,12 @@
     }
     return env;
   }
-
   function biquadCut(x, sr, fc, cutDb, q) {
     const [b, a] = E.biquadPeaking(sr, fc, cutDb, q);
     const tL = cascade2(b, a), tR = cascade2(b, a);
     for (let i = 0; i < x.n; i++) { x.L[i] = tL(x.L[i]); x.R[i] = tR(x.R[i]); }
     return x;
   }
-
   function warmSat(x, sr, prof, k) {
     const w = clip(prof.warm * k, 0, 0.9);
     if (w < 0.02) return x;
@@ -125,7 +72,6 @@
     }
     return x;
   }
-
   function airShelf(x, sr, prof, k) {
     const g = prof.airDb * k;
     if (Math.abs(g) < 0.15) return x;
@@ -134,13 +80,12 @@
     for (let i = 0; i < x.n; i++) { x.L[i] = tL(x.L[i]); x.R[i] = tR(x.R[i]); }
     return x;
   }
-
   function punch(x, sr, prof, k, mul) {
     const amt = clip(prof.punch * k * (mul == null ? 1 : mul), 0, 1.2);
     if (amt < 0.03) return x;
     const f = mkEnv(x.L, sr, 0.8, 0.8), s = mkEnv(x.L, sr, 8, 220);
     const f2 = mkEnv(x.R, sr, 0.8, 0.8), s2 = mkEnv(x.R, sr, 8, 220);
-    const MAXU = 0.10; // не более +10% линейного усиления атаки
+    const MAXU = 0.10;
     for (let i = 0; i < x.n; i++) {
       const rel = f[i] / (s[i] + EPS) + f2[i] / (s2[i] + EPS);
       const tr = clip((rel - 1.35) / 1.2, 0, 1);
@@ -149,8 +94,6 @@
     }
     return x;
   }
-
-  // Мультибэнд-стерео через side: низ плотнее (lowKeep), верх шире (×1.5)
   function widthSimple(x, sr, prof, k) {
     const wEff = 1 + (prof.width - 1) * clip(k, 0, 1.4);
     const lowKeep = 1 + (prof.widthLowKeep - 1) * clip(k, 0, 1.4);
@@ -166,41 +109,6 @@
     }
     return x;
   }
-
-  // -------------------------------------------------------------- стемы ---
-  function classifyStem(name, feats) {
-    if (name === "drums") return { role: "drums", sub: "drums" };
-    if (name === "bass") return { role: "bass", sub: "bass" };
-    if (name === "vocals") return { role: "vocals", sub: "vocals" };
-    const b = feats.balance_db || {};
-    const g = kk => (b[kk] != null ? b[kk] : -99);
-    const hiMid = g("2000-5000"), air = g("5000-12000"), low = g("60-150"), lowMid = g("150-400");
-    if (hiMid > lowMid + 1.5 && hiMid > air + 3) return { role: "other", sub: "guitar", note: "гитароподобная (акцент 2–5 кГц)" };
-    if (low > hiMid + 3.5 && lowMid > hiMid) return { role: "other", sub: "toms", note: "низкочастотные удары (томы/перкуссия)" };
-    if (air > hiMid - 1 && feats.stereo_width_db > -20) return { role: "other", sub: "keys", note: "клавиши/пэды (широко, много верха)" };
-    return { role: "other", sub: "keys", note: "гармоническая дорожка" };
-  }
-
-  const STEM_SHARE_TARGET = { drums: -14, bass: -10, vocals: -8, other: -12 };
-  const STEM_GAIN_CAP = { drums: 4.0, bass: 6.0, vocals: 6.0, other: 6.0 };
-  const SUB2ROLE = { drums: "drums", toms: "drums", bass: "bass", vocals: "vocals", guitar: "other", keys: "other" };
-
-  function autoStemGain(fIn, mixLufs, name) {
-    const cls = classifyStem(name, fIn);
-    const role = SUB2ROLE[cls.sub] || cls.role;
-    const rel = fIn.lufs - mixLufs;
-    const target = STEM_SHARE_TARGET[role] + 2.5;   // запас +2.5 дБ
-    const delta = target - rel;
-    const gainDb = clip(delta, -8, STEM_GAIN_CAP[role]);
-    const quiet = (rel + gainDb) < (STEM_SHARE_TARGET[role] - 1.0);
-    const fixes = [];
-    if (gainDb > 0.8) fixes.push("подтянул громкость: +" + gainDb.toFixed(1) + " dB (дорожка была тише нормы)");
-    if (gainDb < -0.8) fixes.push("приглушил: " + gainDb.toFixed(1) + " dB (торчала из микса)");
-    if (quiet) fixes.push("дорожка остаётся тише нормы и после подтяжки — очень тихая в исходнике");
-    return { cls, role, rel, target, gainDb, quiet, fixes, extraGain: db2lin(gainDb) };
-  }
-
-  // Динамический «демаскировщик» стеклянного бэнда
   function deGlassFull(xIn, sr, profile, intensity) {
     const prof = typeof profile === "string" ? (PROFILES[profile] || PROFILES.auto) : profile;
     const k = clip(intensity == null ? 1 : intensity, 0, 1.5);
@@ -224,29 +132,116 @@
     if (Math.abs(staticCutDb) > 0.1) biquadCut(x, sr, fc, staticCutDb, 1.0);
     return { x32: planar64To32(x), glassCut: staticCutDb };
   }
-
-  const glassExcess = (feats) => {
-    const b = feats.balance_db;
-    return (b["2000-5000"] != null && b["400-2000"] != null) ? b["2000-5000"] - b["400-2000"] : null;
-  };
-
-  // Полная v2-обработка готового аудио (после основной цепочки)
-  function enhanceV2(xIn, sr, profile, intensity, opts) {
-    const prof = typeof profile === "string" ? (PROFILES[profile] || PROFILES.auto) : profile;
-    const k = clip(intensity == null ? 1 : intensity, 0, 1.5);
+  function mkBq() { return { x1: 0, x2: 0, y1: 0, y2: 0 }; }
+  function bq(st, b, a, v) {
+    const yv = b[0] * v + b[1] * st.x1 + b[2] * st.x2 - a[1] * st.y1 - a[2] * st.y2;
+    st.x2 = st.x1; st.x1 = v; st.y2 = st.y1; st.y1 = yv;
+    return yv;
+  }
+  function mkEnvSt() { return { g: 0, init: false }; }
+  function envCoef(ms, sr) { return ms <= 0 ? 1 : 1 - Math.exp(-1000 / (ms * sr)); }
+  function envStep(st, v, ca, cr) {
+    const av = Math.abs(v);
+    if (!st.init) { st.init = true; st.g = av; return av; }
+    st.g += (av < st.g ? ca : cr) * (av - st.g);
+    return st.g;
+  }
+  const ENH_CHUNK = 65536;
+  async function enhanceStream(y, sr, prof, k, opts) {
     const stemMul = opts && opts.stemMul != null ? opts.stemMul : 1;
     const punchMul = opts && opts.punchMul != null ? opts.punchMul : 1;
-    const x = planar64From(xIn);
-    const dg = deGlassFull(x, sr, prof, k);
-    const y = dg.x32;
-    if (prof.warm > 0) warmSat(y, sr, prof, k * stemMul);
-    airShelf(y, sr, prof, k * stemMul);
-    if (prof.punch > 0) punch(y, sr, prof, k, punchMul);
-    widthSimple(y, sr, prof, k);
+    const n = y.n;
+    const lo = prof.glassHz[0], hi = prof.glassHz[1];
+    const [bHp, aHp] = E.butter2(sr, clip(lo, 10, sr * 0.49), "hp");
+    const [bLp, aLp] = E.butter2(sr, clip(hi, 10, sr * 0.49), "lp");
+    const maxCutDb = -prof.glassCutDb * k;
+    const staticCutDb = maxCutDb * 0.25;
+    const useStatic = Math.abs(staticCutDb) > 0.1;
+    const [bSc, aSc] = useStatic ? E.biquadPeaking(sr, Math.sqrt(lo * hi), staticCutDb, 1.0) : [null, null];
+    const fL = { hp1: mkBq(), hp2: mkBq(), lp1: mkBq(), lp2: mkBq(), sc: useStatic ? mkBq() : null };
+    const fR = { hp1: mkBq(), hp2: mkBq(), lp1: mkBq(), lp2: mkBq(), sc: useStatic ? mkBq() : null };
+    const eGL = mkEnvSt(), eA = mkEnvSt();
+    const caG = envCoef(8, sr), crG = envCoef(120, sr), caA = envCoef(8, sr), crA = envCoef(200, sr);
+    const w = clip(prof.warm * k * stemMul, 0, 0.9);
+    const useWarm = w >= 0.02;
+    const even = clip(prof.warmEven * k * stemMul, 0, 0.6);
+    const drive = 1 + w * 2.0;
+    const driveMax = Math.max(drive, EPS);
+    const dcA = Math.exp(-2 * Math.PI * 10 / sr);
+    let wsL = 0, wsR = 0, wpL = 0, wpR = 0;
+    const airG = prof.airDb * k * stemMul;
+    const useAir = Math.abs(airG) >= 0.15;
+    const [bAir, aAir] = useAir ? E.biquadShelf(sr, prof.airHz, airG, 0.8, true) : [null, null];
+    const fAL = mkBq(), fAR = mkBq();
+    const amt = clip(prof.punch * k * punchMul, 0, 1.2);
+    const usePunch = amt >= 0.03;
+    const MAXU = 0.10;
+    const pFL = mkEnvSt(), pSL = mkEnvSt(), pFR = mkEnvSt(), pSR = mkEnvSt();
+    const cFA = envCoef(0.8, sr), cFR = envCoef(0.8, sr), cSA = envCoef(8, sr), cSR = envCoef(220, sr);
+    const wEff = 1 + (prof.width - 1) * clip(k, 0, 1.4);
+    const lowKeep = 1 + (prof.widthLowKeep - 1) * clip(k, 0, 1.4);
+    const fLow = 180, fHi = 4500;
+    const [bLoHp, aLoHp] = E.butter2(sr, clip(18, 10, sr * 0.49), "hp");
+    const [bLoLp, aLoLp] = E.butter2(sr, clip(fLow, 10, sr * 0.49), "lp");
+    const [bMdHp, aMdHp] = E.butter2(sr, clip(fLow, 10, sr * 0.49), "hp");
+    const [bMdLp, aMdLp] = E.butter2(sr, clip(fHi, 10, sr * 0.49), "lp");
+    const [bHiHp, aHiHp] = E.butter2(sr, clip(fHi, 10, sr * 0.49), "hp");
+    const [bHiLp, aHiLp] = E.butter2(sr, clip(sr * 0.48, 10, sr * 0.49), "lp");
+    const wLo = [mkBq(), mkBq(), mkBq(), mkBq()];
+    const wMd = [mkBq(), mkBq(), mkBq(), mkBq()];
+    const wHi = [mkBq(), mkBq(), mkBq(), mkBq()];
+    for (let c0 = 0; c0 < n; c0 += ENH_CHUNK) {
+      const c1 = Math.min(n, c0 + ENH_CHUNK);
+      for (let i = c0; i < c1; i++) {
+        let l = y.L[i], r = y.R[i];
+        const mid0 = (l + r) * 0.5;
+        const gL = bq(fL.lp2, bLp, aLp, bq(fL.lp1, bLp, aLp, bq(fL.hp2, bHp, aHp, bq(fL.hp1, bHp, aHp, l))));
+        const gR = bq(fR.lp2, bLp, aLp, bq(fR.lp1, bLp, aLp, bq(fR.hp2, bHp, aHp, bq(fR.hp1, bHp, aHp, r))));
+        const eG = envStep(eGL, gL, caG, crG);
+        const eAm = envStep(eA, mid0, caA, crA);
+        const share = eG / (eAm * 1.6 + EPS);
+        const over = clip((share - 0.85) / 1.15, 0, 1);
+        const duckDb = maxCutDb * over;
+        const gain = duckDb > -0.05 ? 1 : db2lin(duckDb);
+        l += gL * (gain - 1);
+        r += gR * (gain - 1);
+        if (useStatic) { l = bq(fL.sc, bSc, aSc, l); r = bq(fR.sc, bSc, aSc, r); }
+        if (useWarm) {
+          let tl = l * drive, trv = r * drive;
+          tl = Math.tanh(tl) / driveMax * 1.05;
+          trv = Math.tanh(trv) / driveMax * 1.05;
+          tl += even * 0.35 * Math.tanh(l * drive * 2) * Math.abs(Math.tanh(l * drive * 2));
+          trv += even * 0.35 * Math.tanh(r * drive * 2) * Math.abs(Math.tanh(r * drive * 2));
+          const ol = tl - wpL + dcA * wsL; wpL = tl; wsL = ol;
+          const orv = trv - wpR + dcA * wsR; wpR = trv; wsR = orv;
+          l = ol; r = orv;
+        }
+        if (useAir) { l = bq(fAL, bAir, aAir, l); r = bq(fAR, bAir, aAir, r); }
+        if (usePunch) {
+          const fqL = envStep(pFL, l, cFA, cFR), slL = envStep(pSL, l, cSA, cSR);
+          const fqR = envStep(pFR, r, cFA, cFR), slR = envStep(pSR, r, cSA, cSR);
+          const rel = fqL / (slL + EPS) + fqR / (slR + EPS);
+          const trr = clip((rel - 1.35) / 1.2, 0, 1);
+          const gg = 1 + amt * MAXU * trr;
+          l *= gg; r *= gg;
+        }
+        const mid = (l + r) * 0.5;
+        const side = l - mid;
+        const loB = bq(wLo[3], bLoLp, aLoLp, bq(wLo[2], bLoLp, aLoLp, bq(wLo[1], bLoHp, aLoHp, bq(wLo[0], bLoHp, aLoHp, side))));
+        const mdB = bq(wMd[3], bMdLp, aMdLp, bq(wMd[2], bMdLp, aMdLp, bq(wMd[1], bMdHp, aMdHp, bq(wMd[0], bMdHp, aMdHp, side))));
+        const hiB = bq(wHi[3], bHiLp, aHiLp, bq(wHi[2], bHiLp, aHiLp, bq(wHi[1], bHiHp, aHiHp, bq(wHi[0], bHiHp, aHiHp, side))));
+        const s = loB * lowKeep + mdB * wEff + hiB * wEff * 1.5;
+        y.L[i] = mid + s;
+        y.R[i] = mid - s;
+      }
+      await new Promise(r2 => setTimeout(r2, 0));
+    }
     return y;
   }
-
-  // ---------------------------------------------------------- main chain --
+  function glassExcess(feats) {
+    const b = feats.balance_db;
+    return (b["2000-5000"] != null && b["400-2000"] != null) ? b["2000-5000"] - b["400-2000"] : null;
+  }
   function applyProfileToParams(p, prof) {
     if (prof.gains) {
       for (const kk of Object.keys(prof.gains)) {
@@ -270,17 +265,44 @@
     if (prof.lufs != null) p.target_lufs = prof.lufs;
     return p;
   }
-
+  function classifyStem(name, feats) {
+    if (name === "drums") return { role: "drums", sub: "drums" };
+    if (name === "bass") return { role: "bass", sub: "bass" };
+    if (name === "vocals") return { role: "vocals", sub: "vocals" };
+    const b = feats.balance_db || {};
+    const g = kk => (b[kk] != null ? b[kk] : -99);
+    const hiMid = g("2000-5000"), air = g("5000-12000"), low = g("60-150"), lowMid = g("150-400");
+    if (hiMid > lowMid + 1.5 && hiMid > air + 3) return { role: "other", sub: "guitar", note: "гитароподобная (акцент 2–5 кГц)" };
+    if (low > hiMid + 3.5 && lowMid > hiMid) return { role: "other", sub: "toms", note: "низкочастотные удары (томы/перкуссия)" };
+    if (air > hiMid - 1 && feats.stereo_width_db > -20) return { role: "other", sub: "keys", note: "клавиши/пэды (широко, много верха)" };
+    return { role: "other", sub: "keys", note: "гармоническая дорожка" };
+  }
+  const STEM_SHARE_TARGET = { drums: -14, bass: -10, vocals: -8, other: -12 };
+  const STEM_GAIN_CAP = { drums: 4.0, bass: 6.0, vocals: 6.0, other: 6.0 };
+  const SUB2ROLE = { drums: "drums", toms: "drums", bass: "bass", vocals: "vocals", guitar: "other", keys: "other" };
+  function autoStemGain(fIn, mixLufs, name) {
+    const cls = classifyStem(name, fIn);
+    const role = SUB2ROLE[cls.sub] || cls.role;
+    const rel = fIn.lufs - mixLufs;
+    const target = STEM_SHARE_TARGET[role] + 2.5;
+    const delta = target - rel;
+    const gainDb = clip(delta, -8, STEM_GAIN_CAP[role]);
+    const quiet = (rel + gainDb) < (STEM_SHARE_TARGET[role] - 1.0);
+    const fixes = [];
+    if (gainDb > 0.8) fixes.push("подтянул громкость: +" + gainDb.toFixed(1) + " dB (дорожка была тише нормы)");
+    if (gainDb < -0.8) fixes.push("приглушил: " + gainDb.toFixed(1) + " dB (торчала из микса)");
+    if (quiet) fixes.push("дорожка остаётся тише нормы и после подтяжки — очень тихая в исходнике");
+    return { cls, role, rel, target, gainDb, quiet, fixes, extraGain: db2lin(gainDb) };
+  }
   async function processAsyncV2(xIn, sr, opts, onStatus) {
     opts = opts || {}; onStatus = onStatus || (() => {});
     const prof = PROFILES[opts.profile || "auto"] || PROFILES.auto;
     const k = clip(opts.intensity == null ? 1 : opts.intensity, 0, 1.5);
-    const x = planar64From(xIn);
+    let x = { L: new Float32Array(xIn.L), R: new Float32Array(xIn.R), n: xIn.n };
     onStatus("Анализ трека (v2)…");
     const featsIn = E.analyze(x, sr);
     const glassBefore = glassExcess(featsIn);
     const widthBefore = featsIn.stereo_width_db;
-
     const hasUser = !!opts.params;
     let p = hasUser ? E.sanitize(JSON.parse(JSON.stringify(opts.params))) : E.predict(featsIn, sr);
     if (hasUser) {
@@ -293,7 +315,6 @@
     const preDb = clip(-18 - featsIn.lufs, -20, 20);
     const g0 = db2lin(preDb);
     for (let i = 0; i < x.n; i++) { x.L[i] *= g0; x.R[i] *= g0; }
-
     const iters = opts.iters == null ? 6 : opts.iters;
     let best = null;
     for (let it = 0; it < iters; it++) {
@@ -308,16 +329,11 @@
       }
       await new Promise(r => setTimeout(r, 0));
     }
-
+    x = null;
+    const y2 = best.y;
+    best.y = null;
     onStatus("Профиль звука: " + prof.label + " (сила " + Math.round(k * 100) + "%)…");
-    let y2 = planar64From(best.y);
-    const dg = deGlassFull(y2, sr, prof, k);
-    y2 = dg.x32;
-    if (prof.warm > 0) warmSat(y2, sr, prof, k);
-    airShelf(y2, sr, prof, k);
-    if (prof.punch > 0) punch(y2, sr, prof, k, 1);
-    widthSimple(y2, sr, prof, k);
-
+    await enhanceStream(y2, sr, prof, k, { stemMul: 1, punchMul: 1 });
     const ft2 = E.analyze(y2, sr);
     const tgtLufs = best.p.target_lufs != null ? best.p.target_lufs : (prof.lufs != null ? prof.lufs : -14);
     let dr = clip(tgtLufs - ft2.lufs, -6, 6);
@@ -327,7 +343,6 @@
     }
     E.limitTo(y2, sr, best.p.ceiling_dbtp != null ? best.p.ceiling_dbtp : -1);
     const ftF = E.analyze(y2, sr);
-
     const used = Object.assign({}, best.p);
     delete used._user;
     const glassAfter = glassExcess(ftF);
@@ -338,7 +353,6 @@
     }
     if (prof.width > 1) notes.push("стерео-база: " + widthBefore.toFixed(1) + " → " + ftF.stereo_width_db.toFixed(1) + " dB");
     if (prof.warm > 0.3) notes.push("тёплая сатурация (2-я гармоника) включена");
-
     const result = {
       profile: prof.name, intensity: k,
       params: used,
@@ -354,8 +368,6 @@
     };
     return { result, y: y2 };
   }
-
-  // --------------------------------------------------------------- stems --
   async function masterStemsAsyncV2(xIn, sr, onStatus, onStem, opts) {
     opts = opts || {}; onStatus = onStatus || (() => {});
     const prof = PROFILES[opts.profile || "auto"] || PROFILES.auto;
@@ -374,7 +386,7 @@
       const fIn = E.analyze(s, sr);
       const ag = autoStemGain(fIn, mixLufs, name);
       const preL = db2lin(clip(-20 - fIn.lufs + ag.gainDb, -20, 20));
-      const sw32 = { L: new Float32Array(s.n), R: new Float32Array(s.n), n: s.n };
+      let sw32 = { L: new Float32Array(s.n), R: new Float32Array(s.n), n: s.n };
       for (let i = 0; i < s.n; i++) { sw32.L[i] = s.L[i] * preL; sw32.R[i] = s.R[i] * preL; }
       let pr = E.buildStemParams((ag.sub === "guitar" || ag.sub === "keys") ? "other" : name, fIn, 1.05);
       pr = E.sanitize(pr);
@@ -386,11 +398,10 @@
         ft = E.analyze(y, sr);
         await new Promise(r => setTimeout(r, 0));
       }
-      const y2raw = enhanceV2(y, sr, prof, k, { stemMul: 0.8, punchMul: PUNCH_MUL[name] || 1 });
-      const y2 = E.planar64(y2raw.n);
-      y2.L.set(y2raw.L); y2.R.set(y2raw.R);
-      E.limitTo(y2, sr, -1);
-      const yF = { L: new Float32Array(y2.L), R: new Float32Array(y2.R), n: y2.n };
+      sw32 = null;
+      await enhanceStream(y, sr, prof, k, { stemMul: 0.8, punchMul: PUNCH_MUL[name] || 1 });
+      E.limitTo(y, sr, -1);
+      const yF = y;
       const ftF = E.analyze(yF, sr);
       const diag = {
         role: ag.role, sub: ag.cls.sub, note: ag.cls.note || "",
@@ -398,26 +409,23 @@
         gain_db: +ag.gainDb.toFixed(1), quiet: ag.quiet, fixes: ag.fixes,
       };
       out[name] = { raw: s, master: yF, params: pr, diag, before: E.publicFeats(fIn), after: E.publicFeats(ftF) };
+      for (let i = 0; i < xIn.n; i++) { mix.L[i] += yF.L[i]; mix.R[i] += yF.R[i]; }
       if (onStem) {
-        await onStem(name, { raw: s, master: yF, params: pr, diag, before: fIn, after: ftF });
+        await onStem(name, out[name]);
         out[name].raw = null; out[name].master = null;
-      } else {
-        for (let i = 0; i < s.n; i++) { mix.L[i] += yF.L[i]; mix.R[i] += yF.R[i]; }
       }
     }
-    // сводим стем-микс: нормализуем громкость и гарантируем true-peak (сумма стемов по −1 dBTP может клиповать)
     const mixLn = E.lufsGated(mix, sr);
     const gn = db2lin(clip(-14 - mixLn, -12, 12));
     for (let i = 0; i < mix.n; i++) { mix.L[i] *= gn; mix.R[i] *= gn; }
     E.limitTo(mix, sr, -1);
     return { stems: out, mixLufs, mix };
   }
-
   async function processFullV2(xIn, sr, opts, onStatus) {
     const main = await processAsyncV2(xIn, sr, opts, onStatus);
     const res = main.result;
     if (opts && opts.stems) {
-      const sm = await masterStemsAsyncV2(xIn, sr, onStatus, null, opts);
+      const sm = await masterStemsAsyncV2(xIn, sr, onStatus, (opts && opts.onStem) || null, opts);
       res.stems = {};
       for (const nm of Object.keys(sm.stems)) {
         const st = sm.stems[nm];
@@ -429,11 +437,11 @@
     main.result = res;
     return main;
   }
-
   return {
-    PROFILES, enhanceV2, deGlassFull, classifyStem, autoStemGain,
+    PROFILES, deGlassFull, classifyStem, autoStemGain,
     processAsyncV2, masterStemsAsyncV2, processFullV2,
-    glassExcess, bandPass, mkEnv, widthSimple, punch, warmSat, airShelf, biquadCut,
+    glassExcess, bandPass, mkEnv, widthSimple, punch, warmSat, airShelf,
+    enhanceStream,
     STEM_SHARE_TARGET, STEM_GAIN_CAP,
   };
 });

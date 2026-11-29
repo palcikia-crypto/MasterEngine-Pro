@@ -36,9 +36,15 @@ function ensureWorker() {
       blobs = {};
       for (const [p, buf] of Object.entries(m.files)) blobs[p] = buf;
       lastRes = m.res;
+      processing = false;
+      stopProgress();
+      releaseWake();
       status("Готово! Жми A ⇄ B и слушай разницу в наушниках. loss = " + m.res.loss.toFixed(2), false, true, 100);
-      show();
+      try { show(); } catch (err) { status("Готово, но панель не смогла показать результаты: " + (err && err.message), true); }
     } else if (m.t === "error") {
+      processing = false;
+      stopProgress();
+      releaseWake();
       status("Ошибка: " + m.msg, true);
     }
   };
@@ -58,6 +64,39 @@ const profileEl = $("#profile"), intensityEl = $("#intensity");
 if (intensityEl) intensityEl.oninput = () => { const v = $("#intensityVal"); if (v) v.textContent = intensityEl.value + "%"; };
 const readProfile = () => ({ profile: profileEl ? profileEl.value : "auto", intensity: intensityEl ? parseInt(intensityEl.value, 10) / 100 : 1 });
 
+// v2.1: мобильные лимиты + Wake Lock (чтобы телефон не уснул посреди рендера)
+const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
+const memGB = (navigator.deviceMemory || (navigator.hardwareConcurrency ? Math.max(1.5, navigator.hardwareConcurrency / 4) : 4));
+let processing = false, progressTimer = null, wakeLock = null;
+async function holdWake() {
+  try {
+    if ("wakeLock" in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", () => { wakeLock = null; });
+    }
+  } catch (_) {}
+}
+function releaseWake() { try { if (wakeLock) wakeLock.release(); } catch (_) {} wakeLock = null; }
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && processing) holdWake();
+});
+function stopProgress() { if (progressTimer) { clearInterval(progressTimer); progressTimer = null; } }
+
+// v2.1: кнопка «Установить как приложение» (Android/Chrome)
+let deferredPrompt = null;
+const installBtn = $("#installBtn");
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredPrompt = e;
+  if (installBtn) installBtn.style.display = "inline-block";
+});
+if (installBtn) installBtn.onclick = async () => {
+  if (!deferredPrompt) return;
+  try { deferredPrompt.prompt(); await deferredPrompt.userChoice; } catch (_) {}
+  deferredPrompt = null;
+  installBtn.style.display = "none";
+};
+
 async function load(file) {
   if (!ready) return;
   try {
@@ -69,6 +108,11 @@ async function load(file) {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const ab = await ctx.decodeAudioData(buf);
     if (ctx.close) ctx.close();
+    const durCap = IS_MOBILE ? 420 : 900;
+    if (ab.duration > durCap) {
+      status("Трек слишком длинный: " + Math.round(ab.duration) + " с (в браузере без сервера лимит " + Math.round(durCap / 60) + " мин). Разрежь его на части — или обработай на компьютере.", true);
+      return;
+    }
     sr = ab.sampleRate;
     const L = ab.getChannelData(0);
     const R = ab.numberOfChannels > 1 ? ab.getChannelData(1) : L;
@@ -78,14 +122,19 @@ async function load(file) {
     const keep = interleaved.slice();
     audioData = { copy: keep, duration: ab.duration };
     let stems = $("#stemsOn").checked;
-    const stemsTooLong = stems && ab.duration > 150;
+    const stemsTooLong = stems && (ab.duration > 150 || (memGB <= 2 && ab.duration > 60));
     if (stemsTooLong) { stems = false; $("#stemsOn").checked = false; }
-    const iters = nSamples > 44100 * 90 ? 4 : 6;
+    let iters = 6;
+    if (nSamples > 44100 * 240 || memGB <= 2) iters = 3;
+    else if (IS_MOBILE || nSamples > 44100 * 90 || memGB <= 4) iters = 4;
     const pf = readProfile();
     status("Мастерю «" + file.name + "» " + Math.round(ab.duration) + "s · профиль: " + pf.profile + (stemsTooLong ? " (дорожки отключил: трек длинный, не влезет в память телефона)" : "") + "…", false, false, 8);
     worker.postMessage({ t: "load", buf: interleaved.buffer, n: nSamples, sr, stems, iters, profile: pf.profile, intensity: pf.intensity }, [interleaved.buffer]);
-    const w = setInterval(() => {
-      if (beat !== myBeat) { clearInterval(w); return; }
+    if (progressTimer) clearInterval(progressTimer);
+    processing = true;
+    holdWake();
+    progressTimer = setInterval(() => {
+      if (beat !== myBeat || !processing) { clearInterval(progressTimer); progressTimer = null; return; }
       const v = parseFloat($("#pbarfill").style.width) || 12;
       if (v < 92) $("#pbarfill").style.width = (v + 1.5) + "%";
     }, 700);
