@@ -1166,8 +1166,8 @@
     }
     return m;
   }
-  function medianFilterAxis(data, F, T, axis, size) {
-    const out = new Float64Array(F * T);
+  function medianFilterAxis(data, F, T, axis, size, outBuf) {
+    const out = outBuf && outBuf.length >= F * T ? outBuf : new Float64Array(F * T);
     const half = size >> 1, win = new Float64Array(size);
     if (axis === 1) {
       for (let f = 0; f < F; f++) {
@@ -1217,6 +1217,23 @@
     for (let k = 0; k < F; k++) fRe[k] = k * sr / N_FFT;
     const midsF = softBandMaskF(fRe, 220, 8000);
     const lowsF = softBandMaskF(fRe, 20, 190);
+    const maxSeg = Math.min(n, CHUNK + 2 * OVERLAP + 1);
+    const maxPadded = maxSeg + N_FFT;
+    const maxT = Math.floor((maxPadded - N_FFT) / HOP) + 1;
+    const pad = N_FFT / 2;
+    const buf = {
+      env: new Float64Array(maxSeg),
+      segL: new Float64Array(maxPadded), segR: new Float64Array(maxPadded),
+      re: new Float64Array(N_FFT), im: new Float64Array(N_FFT),
+      re2: new Float64Array(N_FFT), im2: new Float64Array(N_FFT),
+      ZL: new Float64Array(F * maxT * 2), ZR: new Float64Array(F * maxT * 2),
+      mag: new Float64Array(F * maxT),
+      harm: new Float64Array(F * maxT), perc: new Float64Array(F * maxT),
+      masks: {},
+      y: new Float64Array(maxPadded), w2: new Float64Array(maxPadded),
+      reI: new Float64Array(N_FFT), imI: new Float64Array(N_FFT),
+    };
+    for (const nm of STEM_ORDER) buf.masks[nm] = new Float64Array(F * maxT);
     let pos = 0, step = 0;
     while (pos < n) {
       step++;
@@ -1224,19 +1241,19 @@
       const end = Math.min(pos + CHUNK, n);
       const lo = Math.max(0, pos - OVERLAP), hi = Math.min(n, end + OVERLAP);
       const segLen = hi - lo;
-      const env = new Float64Array(segLen);
-      env.fill(1);
+      const env = buf.env;
+      env.fill(1, 0, segLen);
       if (lo > 0) for (let i = 0; i < ramp; i++) env[i] *= win[i];
       if (hi < n) for (let i = 0; i < ramp; i++) env[segLen - ramp + i] *= win[i];
-      const pad = N_FFT / 2;
       const paddedLen = segLen + 2 * pad;
       const T = Math.floor((paddedLen - N_FFT) / HOP) + 1;
-      const segL = new Float64Array(paddedLen), segR = new Float64Array(paddedLen);
+      const segL = buf.segL, segR = buf.segR;
+      segL.fill(0, 0, paddedLen); segR.fill(0, 0, paddedLen);
       for (let i = 0; i < segLen; i++) { segL[pad + i] = x.L[lo + i]; segR[pad + i] = x.R[lo + i]; }
-      const re = new Float64Array(N_FFT), im = new Float64Array(N_FFT);
-      const re2 = new Float64Array(N_FFT), im2 = new Float64Array(N_FFT);
-      const ZL = new Float64Array(F * T * 2), ZR = new Float64Array(F * T * 2);
-      const mag = new Float64Array(F * T);
+      const re = buf.re, im = buf.im;
+      const re2 = buf.re2, im2 = buf.im2;
+      const ZL = buf.ZL, ZR = buf.ZR;
+      const mag = buf.mag.subarray(0, F * T);
       for (let t = 0; t < T; t++) {
         const off = t * HOP;
         for (let i = 0; i < N_FFT; i++) {
@@ -1252,10 +1269,10 @@
           mag[idx] = (Math.hypot(re[k], im[k]) + Math.hypot(re2[k], im2[k])) / 2;
         }
       }
-      const harm = medianFilterAxis(mag, F, T, 1, 17);
-      const perc = medianFilterAxis(mag, F, T, 0, 17);
+      const harm = medianFilterAxis(mag, F, T, 1, 17, buf.harm);
+      const perc = medianFilterAxis(mag, F, T, 0, 17, buf.perc);
       const masks = {};
-      for (const nm of STEM_ORDER) masks[nm] = new Float64Array(F * T);
+      for (const nm of STEM_ORDER) masks[nm] = buf.masks[nm].subarray(0, F * T);
       for (let k = 0; k < F; k++) {
         const m = midsF[k], l = lowsF[k];
         const base = k * T;
@@ -1272,13 +1289,14 @@
         }
       }
       for (const nm of STEM_ORDER) {
-        const buf = outs[nm];
+        const sOut = outs[nm];
         for (let sIdx = 0; sIdx < 2; sIdx++) {
           const src = sIdx === 0 ? ZL : ZR;
-          const dst = sIdx === 0 ? buf.L : buf.R;
-          const y = new Float64Array(paddedLen);
-          const w2 = new Float64Array(paddedLen);
-          const reI = new Float64Array(N_FFT), imI = new Float64Array(N_FFT);
+          const dst = sIdx === 0 ? sOut.L : sOut.R;
+          const y = buf.y;
+          const w2 = buf.w2;
+          y.fill(0, 0, paddedLen); w2.fill(0, 0, paddedLen);
+          const reI = buf.reI, imI = buf.imI;
           for (let t = 0; t < T; t++) {
             for (let k = 0; k < F; k++) {
               const idx = k * T + t, b = idx * 2, mask = masks[nm][idx];

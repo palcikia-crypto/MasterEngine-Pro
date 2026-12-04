@@ -1,4 +1,4 @@
-/* MasterEngine worker — pure JS engine, everything off the main thread. v2 layer included. */
+/* MasterEngine worker — pure JS engine, everything off the main thread. v2 layer + wavelet included. */
 importScripts("js-engine.js");
 importScripts("engine-v2.js");
 const E = self.MasterEngine;
@@ -6,6 +6,7 @@ const V2 = self.MasterEngineV2;
 
 const post = (m, tr) => self.postMessage(m, tr || []);
 const say = (msg, pct) => post({ t: "status", msg, pct: pct == null ? null : pct });
+const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test((self.navigator && self.navigator.userAgent) || "");
 
 let stemMasters = null, lastSr = 0;
 
@@ -16,8 +17,9 @@ self.onmessage = async (e) => {
     try {
       const mix = V2.remixStems(stemMasters, lastSr, d.levels || {});
       if (!mix) { post({ t: "error", msg: "Нет дорожек для микса" }); return; }
-      const files = { "/session/stem_mix.wav": E.encodeWav(mix, lastSr).buffer };
-      post({ t: "remix_result", files }, Object.values(files));
+      const wav = E.encodeWav(mix, lastSr);
+      post({ t: "file", path: "/session/stem_mix.wav", buf: wav.buffer }, [wav.buffer]);
+      post({ t: "remix_done" });
     } catch (err) {
       post({ t: "error", msg: String((err && err.stack) || err).split("\n").slice(-4).join(" | ") });
     }
@@ -34,37 +36,59 @@ self.onmessage = async (e) => {
     x.R.set(f32.subarray(n, 2 * n));
     f32.fill(0);
     lastSr = d.sr;
-    say("Трек принят: " + n + " семплов, " + d.sr + " Hz");
+    say("Трек принят: " + n + " сэмплов, " + d.sr + " Hz");
 
-    const files = {};
-    files["/session/original.wav"] = E.encodeWav(x, d.sr).buffer;
+    const put = (path, u8) => post({ t: "file", path, buf: u8.buffer }, [u8.buffer]);
+    put("/session/original.wav", E.encodeWav(x, d.sr));
 
-    const main = await V2.processFullV2(
+    const main = await V2.processAsyncV2(
       x, d.sr,
       {
         profile: d.profile || "auto", intensity: d.intensity, widthScale: d.widthScale,
-        params: d.params || null, stems: !!d.stems, iters: d.iters,
-        onStem: async (name, st) => {
-          files["/session/stem_" + name + ".wav"] = E.encodeWav(st.raw, d.sr).buffer;
-          files["/session/stemm_" + name + ".wav"] = E.encodeWav(st.master, d.sr).buffer;
-          if (n <= d.sr * 120) {
-            if (!stemMasters) stemMasters = {};
-            stemMasters[name] = st.master;
-          }
-        },
+        params: d.params || null, iters: d.iters,
       },
       (msg, pct) => say(msg, pct == null ? null : pct)
     );
 
-    const res = main.result;
-    if (d.stems && main.sm) files["/session/stem_mix.wav"] = E.encodeWav(main.sm.mix, d.sr).buffer;
-    files["/session/mastered.wav"] = E.encodeWav(main.y, d.sr).buffer;
-    res.frames = Object.keys(files);
-    res.remix = !!(stemMasters && Object.keys(stemMasters).length);
+    if (d.wavelet) {
+      say("Wavelet-полировка мастера…", 92);
+      try {
+        await V2.waveletPolish(main.y, d.sr, {}, (msg, pct) => say(msg, pct == null ? null : 92));
+      } catch (wlErr) {
+        say("Wavelet-полировка пропущена: " + String((wlErr && wlErr.message) || wlErr), null);
+      }
+    }
 
-    main.y = null; main.sm = null; x.L = null; x.R = null;
+    put("/session/mastered.wav", E.encodeWav(main.y, d.sr));
+    main.y = null;
+
+    const res = main.result;
+    res.frames = [];
+    if (d.stems) {
+      const sm = await V2.masterStemsAsyncV2(
+        x, d.sr,
+        (msg, pct) => say(msg, pct == null ? null : pct),
+        async (name, st) => {
+          put("/session/stem_" + name + ".wav", E.encodeWav(st.raw, d.sr));
+          put("/session/stemm_" + name + ".wav", E.encodeWav(st.master, d.sr));
+          if (n <= d.sr * (IS_MOBILE ? 60 : 120)) {
+            if (!stemMasters) stemMasters = {};
+            stemMasters[name] = st.master;
+          }
+          res.stems = res.stems || {};
+          res.stems[name] = { before: st.before, after: st.after, params: st.params, diag: st.diag };
+          st.raw = null; st.master = null;
+        },
+        { profile: d.profile || "auto", intensity: d.intensity, widthScale: d.widthScale, iters: d.iters }
+      );
+      put("/session/stem_mix.wav", E.encodeWav(sm.mix, d.sr));
+      sm.mix = null;
+      res.stem_mix_lufs = sm.mixLufs;
+    }
+    res.remix = !!(stemMasters && Object.keys(stemMasters).length);
+    x.L = null; x.R = null;
     say("Готово за " + ((Date.now() - t0) / 1000).toFixed(1) + " с.", null);
-    post({ t: "result", res, files }, Object.values(files));
+    post({ t: "result", res });
   } catch (err) {
     post({ t: "error", msg: String((err && err.stack) || err).split("\n").slice(-4).join(" | ") });
   }

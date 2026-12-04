@@ -26,21 +26,23 @@ function ensureWorker() {
   worker.onmessage = (e) => {
     const m = e.data;
     if (m.t === "status") status(m.msg, false, false, m.pct);
+    else if (m.t === "file") {
+      blobs[m.path] = m.buf instanceof Blob ? m.buf : new Blob([m.buf], { type: "audio/wav" });
+    }
     else if (m.t === "ready") {
       ready = true;
       $("#stemsOn").disabled = false;
+      const bm = $("#bigMaster"); if (bm) bm.disabled = false;
       status("Движок готов — бросай трек, обработаю сам", false, true, 100);
     } else if (m.t === "result") {
       for (const u of Object.values(urlCache)) { try { URL.revokeObjectURL(u); } catch (_) {} }
       urlCache = {};
-      blobs = {};
-      for (const [p, buf] of Object.entries(m.files)) blobs[p] = buf;
       lastRes = m.res;
       idbDel("pending");
       const keep = {};
-      for (const [p2, buf2] of Object.entries(m.files)) {
-        if (p2 === "/session/mastered.wav" || p2 === "/session/original.wav" || p2 === "/session/stem_mix.wav") keep[p2] = buf2;
-        else if (nSamples <= 44100 * 90) keep[p2] = buf2;
+      for (const [p2, bl] of Object.entries(blobs)) {
+        if (p2 === "/session/mastered.wav" || p2 === "/session/original.wav" || p2 === "/session/stem_mix.wav") keep[p2] = bl;
+        else if (nSamples <= 44100 * 60) keep[p2] = bl;
       }
       idbPut("last", { fileName: fileName, ts: Date.now(), res: m.res, files: keep, input: lastInputFile && lastInputFile.size <= 52428800 ? lastInputFile : null });
       const rb = $("#resumeBtn"); if (rb) rb.style.display = "none";
@@ -49,13 +51,12 @@ function ensureWorker() {
       releaseWake();
       status("Готово! Жми A ⇄ B и слушай разницу в наушниках. loss = " + m.res.loss.toFixed(2), false, true, 100);
       try { show(); } catch (err) { status("Готово, но панель не смогла показать результаты: " + (err && err.message), true); }
-    } else if (m.t === "remix_result") {
+    } else if (m.t === "remix_done") {
       if (urlCache["/session/stem_mix.wav"]) { try { URL.revokeObjectURL(urlCache["/session/stem_mix.wav"]); } catch (_) {} delete urlCache["/session/stem_mix.wav"]; }
-      blobs["/session/stem_mix.wav"] = m.files["/session/stem_mix.wav"];
       status("Стем-микс пересобрал — жми play на миксе или качай заново", false, true, 100);
       downloads();
       const ma = $("#mixAu"); if (ma) ma.src = blobOf("/session/stem_mix.wav");
-    } else if (m.t === "error") {
+     } else if (m.t === "error") {
       processing = false;
       stopProgress();
       releaseWake();
@@ -72,6 +73,8 @@ drop.ondragover = e => { e.preventDefault(); drop.classList.add("on"); };
 drop.ondragleave = () => drop.classList.remove("on");
 drop.ondrop = e => { e.preventDefault(); drop.classList.remove("on"); if (ready && e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); };
 $("#file").onchange = e => { if (e.target.files[0]) load(e.target.files[0]); };
+const bigMasterBtn = $("#bigMaster");
+if (bigMasterBtn) bigMasterBtn.onclick = () => ready && $("#file").click();
 
 // v2: профиль звука и сила обработки
 const profileEl = $("#profile"), intensityEl = $("#intensity");
@@ -252,9 +255,10 @@ async function load(file) {
     if (nSamples > 44100 * 240 || memGB <= 2) iters = 3;
     else if (IS_MOBILE || nSamples > 44100 * 90 || memGB <= 4) iters = 4;
     const pf = readProfile();
-    idbPut("pending", { fileName: file.name, ts: Date.now(), file, opts: { profile: pf.profile, intensity: pf.intensity, widthScale: pf.widthScale, stems, iters } });
+    const waveletOn = $("#waveletOn") ? $("#waveletOn").checked : true;
+    idbPut("pending", { fileName: file.name, ts: Date.now(), file, opts: { profile: pf.profile, intensity: pf.intensity, widthScale: pf.widthScale, stems, iters, wavelet: waveletOn } });
     status("Мастерю «" + file.name + "» " + Math.round(ab.duration) + "s · профиль: " + pf.profile + (stemsTooLong ? " (дорожки отключил: трек длинный, не влезет в память телефона)" : "") + "…", false, false, 8);
-    worker.postMessage({ t: "load", buf: interleaved.buffer, n: nSamples, sr, stems, iters, profile: pf.profile, intensity: pf.intensity, widthScale: pf.widthScale }, [interleaved.buffer]);
+    worker.postMessage({ t: "load", buf: interleaved.buffer, n: nSamples, sr, stems, iters, profile: pf.profile, intensity: pf.intensity, widthScale: pf.widthScale, wavelet: waveletOn }, [interleaved.buffer]);
     if (progressTimer) clearInterval(progressTimer);
     processing = true;
     holdWake();
@@ -271,7 +275,7 @@ async function load(file) {
 }
 
 let urlCache = {};
-const blobOf = p => blobs[p] ? (urlCache[p] ||= URL.createObjectURL(new Blob([blobs[p]], { type: "audio/wav" }))) : "";
+const blobOf = p => blobs[p] ? (urlCache[p] ||= URL.createObjectURL(blobs[p])) : "";
 
 function fmt(v) { return typeof v === "number" ? (Math.abs(v) > 1000 ? v.toFixed(0) : v.toFixed(2)) : v; }
 
@@ -291,8 +295,8 @@ function show() {
   $("#au0").src = blobOf("/session/original.wav");
   $("#au1").src = blobOf("/session/mastered.wav");
   $("#waves").innerHTML = "";
-  drawWave(blobs["/session/original.wav"], false);
-  drawWave(blobs["/session/mastered.wav"], true);
+  drawWave("/session/original.wav", false).catch(() => {});
+  drawWave("/session/mastered.wav", true).catch(() => {});
   buildParams(lastRes.params);
   const notes = lastRes.v2 && lastRes.v2.notes;
   const vc = $("#v2card");
@@ -338,7 +342,7 @@ $("#rerun").onclick = () => {
   if (!audioData) return;
   status("Пересчитываю с твоими настройками…", false, false, 10);
   const snd = audioData.copy.slice(0, 2 * nSamples);
-  worker.postMessage({ t: "load", buf: snd.buffer, n: nSamples, sr, stems: false, iters: 5, profile: readProfile().profile, intensity: readProfile().intensity, widthScale: readProfile().widthScale, params: lastRes ? lastRes.params : null }, [snd.buffer]);
+  worker.postMessage({ t: "load", buf: snd.buffer, n: nSamples, sr, stems: false, iters: 5, profile: readProfile().profile, intensity: readProfile().intensity, widthScale: readProfile().widthScale, wavelet: $("#waveletOn") ? $("#waveletOn").checked : true, params: lastRes ? lastRes.params : null }, [snd.buffer]);
 };
 
 $("#ab").onclick = () => {
@@ -422,8 +426,18 @@ function downloads() {
     d.insertAdjacentHTML("beforeend", `<a class="dl" href="${blobOf("/session/stemm_" + k + ".wav")}" download="stem_${k}_master.wav">⬇ ${N2RU[k]}</a>`);
 }
 
-function pcmMono(u8) {
-  const dv = new DataView(u8.buffer ? u8.buffer : u8, u8.byteOffset || 0, u8.byteLength);
+async function bytesOf(p) {
+  const b = blobs[p];
+  if (!b) return null;
+  if (b.arrayBuffer) return b.arrayBuffer();
+  return b.buffer ? b.buffer : b;
+}
+
+async function pcmMono(p) {
+  const ab = await bytesOf(p);
+  if (!ab) return null;
+  const u8 = ab instanceof Uint8Array ? ab : new Uint8Array(ab);
+  const dv = new DataView(u8.buffer, u8.byteOffset || 0, u8.byteLength);
   const dataOff = 44;
   const nSmp = Math.floor((u8.byteLength - dataOff) / 4);
   const data = new Float32Array(Math.max(0, nSmp));
@@ -431,8 +445,11 @@ function pcmMono(u8) {
   return { data, sr: dv.getUint32(24, true) };
 }
 
-function drawWave(u8, isMaster) {
-  const dv = new DataView(u8.buffer ? u8.buffer : u8, u8.byteOffset || 0, u8.byteLength);
+async function drawWave(p, isMaster) {
+  const ab = await bytesOf(p);
+  if (!ab) return;
+  const u8 = ab instanceof Uint8Array ? ab : new Uint8Array(ab);
+  const dv = new DataView(u8.buffer, u8.byteOffset || 0, u8.byteLength);
   const dataOff = 44;
   const nSmp = Math.floor((u8.byteLength - dataOff) / 4);
   if (nSmp <= 4) return;
@@ -481,7 +498,8 @@ function fft(re, im) {
 
 async function spectrum() {
   try {
-    const w0 = pcmMono(blobs["/session/original.wav"]), w1 = pcmMono(blobs["/session/mastered.wav"]);
+    const w0 = await pcmMono("/session/original.wav"), w1 = await pcmMono("/session/mastered.wav");
+    if (!w0 || !w1) return;
     const x0 = w0.data, x1 = w1.data, srate = w0.sr || 44100;
     const N = 4096, frames = 20, hop = Math.max(N, Math.floor(Math.min(x0.length, x1.length) / frames));
     const w = new Float32Array(N); for (let i = 0; i < N; i++) w[i] = 0.54 - 0.46 * Math.cos(2 * Math.PI * i / (N - 1));

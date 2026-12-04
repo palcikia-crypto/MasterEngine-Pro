@@ -3,162 +3,200 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#07090f">
-<meta name="description" content="Автоматический ML-мастеринг аудио прямо в браузере — EQ, компрессор, сатурация, лимитер, stems. Работает офлайн, можно установить как приложение.">
+<meta name="theme-color" content="#05070d">
+<meta name="description" content="Полностью автоматический ML-мастеринг аудио на устройстве: авто-профиль, авто-гейн по дорожкам, Wavelet-полировка, лимитер. Работает офлайн.">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="MasterEngine">
+<meta name="apple-mobile-web-app-title" content="MasterEngine Pro">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
-<link rel="apple-touch-icon" href="icon.svg">
-<title>MasterEngine — AI Mastering</title>
+<title>MasterEngine Pro — Auto Mastering</title>
 <style>
-*{box-sizing:border-box}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{
-  --bg:#07090f;--card:rgba(255,255,255,.035);--card2:rgba(255,255,255,.06);
-  --line:rgba(255,255,255,.08);--txt:#e9eefb;--dim:#8b96ad;
-  --acc:#7aa5ff;--acc2:#3fe0b0;--pink:#c06bff;--bad:#ff6b81;
+  --bg:#05070d;--bg2:#0a0e1a;
+  --card:rgba(255,255,255,.045);--card2:rgba(255,255,255,.07);
+  --line:rgba(255,255,255,.09);--txt:#eef2ff;--dim:#939db8;
+  --acc:#7aa5ff;--acc2:#3fe0b0;--pink:#c06bff;--gold:#ffd166;--bad:#ff6b81;
+  --r:20px;
 }
+html{scroll-behavior:smooth}
 body{
   margin:0;background:var(--bg);color:var(--txt);
-  font:15px/1.55 "Inter","Segoe UI",system-ui,-apple-system,sans-serif;
-  min-height:100vh;
+  font:15px/1.6 "Inter","Segoe UI",system-ui,-apple-system,sans-serif;
+  min-height:100vh;letter-spacing:.1px;
 }
 body::before{
   content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
   background:
-    radial-gradient(600px 300px at 15% -5%, rgba(122,165,255,.16), transparent 60%),
-    radial-gradient(700px 320px at 85% 0%, rgba(192,107,255,.12), transparent 60%),
-    radial-gradient(500px 300px at 50% 110%, rgba(63,224,176,.10), transparent 60%);
+    radial-gradient(900px 480px at 12% -10%, rgba(122,165,255,.17), transparent 62%),
+    radial-gradient(1000px 520px at 90% -6%, rgba(192,107,255,.13), transparent 62%),
+    radial-gradient(760px 460px at 50% 115%, rgba(63,224,176,.10), transparent 62%),
+    var(--bg);
 }
-.wrap{max-width:1120px;margin:0 auto;padding:36px 20px 60px}
-header{text-align:center;margin-bottom:34px}
-.logo{display:inline-flex;align-items:center;gap:10px;font-size:34px;font-weight:800;letter-spacing:-.5px}
+.wrap{max-width:1060px;margin:0 auto;padding:max(22px,env(safe-area-inset-top)) 18px calc(60px + env(safe-area-inset-bottom))}
+header{text-align:center;margin:18px 0 26px}
+.logo{display:inline-flex;align-items:center;gap:12px;font-size:clamp(26px,6vw,36px);font-weight:800;letter-spacing:-.6px}
 .logo .box{
-  width:46px;height:46px;border-radius:14px;display:grid;place-items:center;font-size:22px;
-  background:linear-gradient(135deg,var(--acc),var(--pink));box-shadow:0 8px 30px rgba(122,140,255,.35)
+  width:52px;height:52px;border-radius:16px;display:grid;place-items:center;font-size:24px;
+  background:linear-gradient(135deg,var(--acc),var(--pink));box-shadow:0 10px 34px rgba(122,140,255,.4)
 }
-.logo em{font-style:normal;background:linear-gradient(90deg,var(--acc),var(--pink));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
-.badges{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+.logo em{font-style:normal;background:linear-gradient(92deg,var(--acc) 0%,var(--pink) 55%,var(--gold) 110%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.logo .pro{font-size:11px;font-weight:800;letter-spacing:2.5px;color:var(--gold);border:1px solid rgba(255,209,102,.45);border-radius:8px;padding:3px 8px;transform:translateY(-10px)}
+.badges{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:16px}
 .badge{font-size:12px;color:var(--dim);border:1px solid var(--line);border-radius:99px;padding:5px 13px;background:var(--card)}
 .badge b{color:var(--txt)}
-.sub{color:var(--dim);max-width:560px;margin:14px auto 0;font-size:14px}
+.sub{color:var(--dim);max-width:600px;margin:14px auto 0;font-size:14px}
 
 .card{
-  background:var(--card);border:1px solid var(--line);border-radius:18px;
-  padding:22px;margin-bottom:18px;backdrop-filter:blur(8px);
+  background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  padding:clamp(16px,3vw,24px);margin-bottom:16px;backdrop-filter:blur(14px);
+  box-shadow:0 18px 50px rgba(0,0,0,.35);
 }
-.card h3{margin:0 0 14px;font-size:16px;font-weight:700;display:flex;align-items:center;gap:8px}
-.card h3 .n{width:20px;height:20px;border-radius:6px;background:rgba(122,165,255,.15);color:var(--acc);font-size:11px;display:grid;place-items:center}
-.row{display:flex;gap:18px;flex-wrap:wrap}.row>*{flex:1;min-width:300px}
+.card h3{margin:0 0 14px;font-size:16px;font-weight:700;display:flex;align-items:center;gap:9px}
+.card h3 .n{width:22px;height:22px;border-radius:7px;background:rgba(122,165,255,.16);color:var(--acc);font-size:11px;display:grid;place-items:center;flex-shrink:0}
+.row{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
 
 #drop{
-  border:2px dashed rgba(122,165,255,.35);border-radius:16px;padding:44px 20px;text-align:center;
+  border:2px dashed rgba(122,165,255,.4);border-radius:18px;padding:clamp(30px,7vw,52px) 20px;text-align:center;
   cursor:pointer;transition:.25s;position:relative;overflow:hidden;
-  background:linear-gradient(180deg,rgba(122,165,255,.05),transparent);
+  background:linear-gradient(180deg,rgba(122,165,255,.06),transparent);
 }
 #drop:hover,#drop.on{border-color:var(--acc);transform:translateY(-1px)}
-#drop .ic{font-size:36px;margin-bottom:10px}
-#drop .t1{font-size:17px;font-weight:600}
+#drop .ic{font-size:40px;margin-bottom:10px}
+#drop .t1{font-size:18px;font-weight:700}
 #drop .t2{color:var(--dim);font-size:13px;margin-top:6px}
 #drop.lock{opacity:.4;pointer-events:none}
-label.chk{display:flex;gap:10px;align-items:center;margin-top:14px;color:var(--dim);cursor:pointer;justify-content:center}
-label.chk input{accent-color:var(--acc);width:16px;height:16px}
+label.chk{display:flex;gap:11px;align-items:center;margin-top:13px;color:var(--dim);cursor:pointer;justify-content:center;font-size:13.5px;text-align:left}
+label.chk input{accent-color:var(--acc);width:17px;height:17px;flex-shrink:0}
 
+#autoPanel{margin-top:16px;display:flex;flex-direction:column;gap:12px}
 #statusbar{
-  margin-top:16px;background:var(--card2);border:1px solid var(--line);border-radius:12px;
-  padding:12px 16px;display:flex;gap:12px;align-items:center;min-height:48px;
+  background:var(--card2);border:1px solid var(--line);border-radius:14px;
+  padding:13px 16px;display:flex;gap:12px;align-items:center;min-height:52px;
 }
-.spin{width:16px;height:16px;border:2px solid rgba(122,165,255,.25);border-top-color:var(--acc);border-radius:50%;animation:r 1s linear infinite;flex-shrink:0}
+.spin{width:17px;height:17px;border:2px solid rgba(122,165,255,.25);border-top-color:var(--acc);border-radius:50%;animation:r 1s linear infinite;flex-shrink:0}
 @keyframes r{to{transform:rotate(360deg)}}
 .spin.done{border:2px solid var(--acc2);animation:none;display:flex;align-items:center;justify-content:center;color:var(--acc2);font-size:10px}
 .spin.off{display:none}
 #status{font-size:14px;color:var(--txt)}
 #status.err{color:var(--bad);font-family:ui-monospace,monospace;font-size:12.5px}
+#pbar{height:6px;border-radius:99px;background:rgba(255,255,255,.06);overflow:hidden}
+#pbarfill{height:100%;width:6%;border-radius:99px;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .6s;box-shadow:0 0 12px rgba(63,224,176,.5)}
 
-button{background:linear-gradient(135deg,var(--acc),#5b7dff);border:0;border-radius:11px;color:#071021;font-weight:700;font-size:14px;padding:11px 20px;cursor:pointer;transition:.2s;box-shadow:0 4px 18px rgba(90,125,255,.25)}
-button:hover{transform:translateY(-1px);box-shadow:0 6px 24px rgba(90,125,255,.4)}
+button{background:linear-gradient(135deg,var(--acc),#5b7dff);border:0;border-radius:13px;color:#071021;font-weight:800;font-size:15px;padding:13px 22px;cursor:pointer;transition:.2s;box-shadow:0 6px 22px rgba(90,125,255,.3);font-family:inherit}
+button:hover{transform:translateY(-1px);box-shadow:0 8px 26px rgba(90,125,255,.42)}
+button.big{width:100%;font-size:16px;padding:15px;background:linear-gradient(135deg,#7aa5ff 0%,#c06bff 60%,#ffd166 130%);color:#0b0d16}
 button.sec{background:var(--card2);color:var(--txt);border:1px solid var(--line);box-shadow:none}
 button:disabled{opacity:.4;cursor:default;transform:none!important}
 
+details.adv{margin-top:14px;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.03);overflow:hidden}
+details.adv summary{cursor:pointer;padding:12px 16px;color:var(--dim);font-size:13.5px;font-weight:600;list-style:none;display:flex;align-items:center;gap:8px}
+details.adv summary::-webkit-details-marker{display:none}
+details.adv summary::before{content:"⚙";color:var(--acc)}
+details.adv[open] summary{border-bottom:1px solid var(--line)}
+.advBody{padding:14px 16px 4px;display:flex;flex-direction:column;gap:12px}
+.advRow{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.advRow label{display:flex;gap:9px;align-items:center;color:var(--dim);font-size:13px;flex:1;min-width:200px}
+select{background:var(--card2);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:9px 11px;font-size:13.5px;font-family:inherit}
+input[type=range]{accent-color:var(--acc);height:4px;flex:1}
+.rgval{min-width:46px;text-align:right;font-variant-numeric:tabular-nums;color:var(--txt);font-size:12.5px}
+
 table{width:100%;border-collapse:collapse;font-size:14px}
 td,th{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}
-th{color:var(--dim);font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.5px}
+th{color:var(--dim);font-weight:500;font-size:11.5px;text-transform:uppercase;letter-spacing:.5px}
 .good{color:var(--acc2);font-weight:600}.warn{color:var(--bad);font-weight:600}
 .meters{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
-.meter{flex:1;min-width:90px;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px;text-align:center}
+.meter{flex:1;min-width:88px;background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:12px;text-align:center}
 .meter .v{font-size:22px;font-weight:800;background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
 .meter .l{color:var(--dim);font-size:11px;margin-top:2px}
 
 #params label{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:9px 0;color:var(--dim);font-size:13px}
 #params label>span:first-child{min-width:130px}
-#params input[type=range]{flex:1;accent-color:var(--acc);height:4px}
 #params label>span:last-child{min-width:52px;text-align:right;font-variant-numeric:tabular-nums;color:var(--txt)}
+#params>div{color:var(--dim);margin:12px 0 4px;font-size:12px}
 
 #players{gap:14px}
-.pl{flex:1;min-width:240px;background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:14px}
+.pl{flex:1;min-width:230px;background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:14px}
 .pl h4{margin:0 0 10px;color:var(--dim);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.6px;display:flex;justify-content:space-between}
-audio{width:100%;height:36px;filter:hue-rotate(190deg) saturate(.8)}
+audio{width:100%;height:36px;filter:hue-rotate(190deg) saturate(.85)}
 #ab{width:100%;margin-top:14px;font-size:15px;padding:13px}
 
-canvas{width:100%;display:block;border-radius:12px;background:#0a0e18;border:1px solid var(--line)}
+canvas{width:100%;display:block;border-radius:14px;background:#0a0e18;border:1px solid var(--line)}
 #waves canvas{margin-bottom:8px}
 
-.stem{border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:12px;background:var(--card2)}
+.stem{border:1px solid var(--line);border-radius:16px;padding:16px;margin-top:12px;background:var(--card2)}
 .stem h3{margin:0 0 12px;font-size:15px}
 .stem small{color:var(--dim)}
-.dl{display:inline-flex;align-items:center;gap:6px;color:var(--txt);text-decoration:none;border:1px solid var(--line);background:var(--card2);border-radius:11px;padding:10px 16px;margin:0 10px 10px 0;font-size:13.5px;font-weight:600;transition:.2s}
+.dl{display:inline-flex;align-items:center;gap:6px;color:var(--txt);text-decoration:none;border:1px solid var(--line);background:var(--card2);border-radius:12px;padding:11px 16px;margin:0 10px 10px 0;font-size:13.5px;font-weight:600;transition:.2s}
 .dl:hover{border-color:var(--acc);color:var(--acc)}
-footer{text-align:center;color:var(--dim);font-size:12px;margin-top:34px}
-footer a{color:var(--dim)}
+footer{text-align:center;color:var(--dim);font-size:12px;margin-top:30px}
+@media (max-width:640px){
+  .wrap{padding-left:13px;padding-right:13px}
+  .pl{min-width:100%}
+  .meter .v{font-size:19px}
+}
 </style>
 </head>
 <body>
 <div class="wrap">
 <header>
-  <div class="logo"><span class="box">🎛</span><em>MasterEngine</em></div>
+  <div class="logo"><span class="box">🎛</span><em>MasterEngine</em><span class="pro">PRO</span></div>
   <div class="badges">
-    <span class="badge"><b>ML</b> авто-мастеринг</span>
-    <span class="badge"><b>A ⇄ B</b> слушание</span>
+    <span class="badge"><b>100%</b> автоматика</span>
+    <span class="badge"><b>A ⇄ B</b> сравнение</span>
     <span class="badge"><b>Stems</b> по дорожкам</span>
-    <span class="badge"><b>v2</b> профили звука</span>
-    <span class="badge"><b>100%</b> локально в браузере</span>
+    <span class="badge"><b>Wavelet</b> полировка</span>
+    <span class="badge"><b>Офлайн</b> на устройстве</span>
   </div>
-  <button class="sec" id="installBtn" style="display:none;margin-top:14px">📲 Установить как приложение</button>
-  <p class="sub">Загрузи трек — движок сам подберёт цепочку обработки (EQ, мультибенд, сатурация, эксайтер, лимитер) и сойдётся к целевым метрикам. Жми A ⇄ B и слушай разницу в наушниках. Файлы никуда не отправляются.</p>
+  <button class="sec" id="installBtn" style="display:none;margin-top:14px">📱 Установить как приложение</button>
+  <p class="sub">Брось трек — всё сделаю сам: подберу профиль и цепочку обработки, подтяну тихие дорожки, соберу стерео-базу, отполирую спектр по golden-кривой и выведу громкость в норму. Файлы никуда не отправляются.</p>
 </header>
 
 <div class="card" id="startCard">
   <div id="drop">
     <div class="ic">🎧</div>
     <div class="t1" id="dropText">Брось сюда трек — wav / mp3 / flac</div>
-    <div class="t2" id="dropSub">или кликни для выбора файла</div>
+    <div class="t2" id="dropSub">или нажми, чтобы выбрать файл</div>
     <input type="file" id="file" hidden accept="audio/*,.wav,.mp3,.flac,.m4a,.ogg">
   </div>
-  <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:16px;justify-content:center">
-    <label style="display:flex;gap:8px;align-items:center;color:var(--dim);font-size:13px">Профиль звука:
-      <select id="profile" style="background:var(--card2);color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:8px 10px;font-size:13.5px">
-        <option value="auto" selected>Авто (универсально)</option>
-        <option value="suno">Suno — живой вокал</option>
-        <option value="warm">Тёплый / винтаж</option>
-        <option value="bright">Яркий / воздушный</option>
-        <option value="club">Клуб / плотный</option>
-      </select>
-    </label>
-    <label style="display:flex;gap:8px;align-items:center;color:var(--dim);font-size:13px;min-width:210px;flex:1">Стерео-база
-      <input type="range" id="widthCtl" min="80" max="130" value="100" style="flex:1;accent-color:var(--acc)">
-      <span id="widthVal" style="min-width:44px;text-align:right;font-variant-numeric:tabular-nums;color:var(--txt)">100%</span>
-    </label>
-    <label style="display:flex;gap:8px;align-items:center;color:var(--dim);font-size:13px;min-width:270px;flex:1">Сила обработки
-      <input type="range" id="intensity" min="30" max="150" value="100" style="flex:1;accent-color:var(--acc)">
-      <span id="intensityVal" style="min-width:44px;text-align:right;font-variant-numeric:tabular-nums;color:var(--txt)">100%</span>
-    </label>
+
+  <div id="autoPanel">
+    <label class="chk"><input type="checkbox" id="stemsOn" disabled checked> <span><b style="color:var(--txt)">Мастеринг по дорожкам</b> — сам разделю на барабаны / бас / вокал / остальное, отмастерю каждый инструмент и подтяну тихие <span style="opacity:.55">(медленнее)</span></span></label>
+    <label class="chk"><input type="checkbox" id="waveletOn" checked> <span><b style="color:var(--txt)">Wavelet-полировка</b> — динамическое выравнивание громкости по частотам + golden-кривая, звук ровный и плотный на любом устройстве</span></label>
+    <div id="statusbar"><div class="spin" id="spin"></div><div id="status">Инициализация двигока…</div></div>
+    <div id="pbar"><div id="pbarfill"></div></div>
+    <button class="big" id="bigMaster" disabled>▶ Мастерить автоматически</button>
+    <button class="sec" id="resumeBtn" style="display:none;width:100%">↻ Добработать прерванный трек</button>
+
+    <details class="adv">
+      <summary>Тонкая настройка (для профи — по умолчанию всё авто)</summary>
+      <div class="advBody">
+        <div class="advRow">
+          <label>Профиль звука
+            <select id="profile">
+              <option value="auto" selected>Авто — подберу сам по анализу</option>
+              <option value="suno">Suno — живой вокал</option>
+              <option value="warm">Тёплый / винтаж</option>
+              <option value="bright">Яркий / воздушный</option>
+              <option value="club">Клуб / плотный</option>
+            </select>
+          </label>
+        </div>
+        <div class="advRow">
+          <label>Сила обработки
+            <input type="range" id="intensity" min="30" max="150" value="100">
+            <span class="rgval" id="intensityVal">100%</span>
+          </label>
+          <label>Стерео-база
+            <input type="range" id="widthCtl" min="80" max="130" value="100">
+            <span class="rgval" id="widthVal">100%</span>
+          </label>
+        </div>
+      </div>
+    </details>
   </div>
-  <label class="chk"><input type="checkbox" id="stemsOn" disabled> Разбить на дорожки и смастерить каждую отдельно (v2 сам определит инструмент и подтянет тихие) <span style="opacity:.6">(медленнее)</span></label>
-  <div id="statusbar"><div class="spin" id="spin"></div><div id="status">Инициализация движка…</div></div>
-  <div id="pbar" style="margin-top:10px;height:5px;border-radius:99px;background:rgba(255,255,255,.06);overflow:hidden"><div id="pbarfill" style="height:100%;width:6%;border-radius:99px;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .6s"></div></div>
-  <button class="sec" id="resumeBtn" style="display:none;width:100%;margin-top:10px">↻ Добработать прерванный трек</button>
 </div>
 
 <div id="results" style="display:none">
@@ -191,7 +229,7 @@ footer a{color:var(--dim)}
 </div>
 
 <div class="card" id="v2card" style="display:none">
-  <h3><span class="n">v2</span> Что сделал профиль звука</h3>
+  <h3><span class="n">v2</span> Что сделал движок</h3>
   <ul id="v2notes" style="margin:0;padding-left:20px;font-size:14px"></ul>
 </div>
 
@@ -207,10 +245,9 @@ footer a{color:var(--dim)}
   <div id="dls"></div>
 </div>
 
-<footer>MasterEngine Pro (v2) · профили звука, анти-«стекло», per-stem авто-гейн · работает локально в твоём браузере</footer>
+<footer>MasterEngine Pro (v2.4) · авто-профиль, per-stem авто-гейн, Wavelet-полировка · всё считается локально на твоём устройстве</footer>
 </div>
 </div>
 <script src="app.js"></script>
 </body>
 </html>
-
