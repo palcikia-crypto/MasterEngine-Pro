@@ -310,16 +310,34 @@
     if (quiet) fixes.push("дорожка остаётся тише нормы и после подтяжки — очень тихая в исходнике");
     return { cls, role, rel, target, gainDb, quiet, fixes, extraGain: db2lin(gainDb) };
   }
+  function pickProfileAuto(f) {
+    const b = f.balance_db || {};
+    const g = kk => (b[kk] != null ? b[kk] : -99);
+    const vocalMid = g("2000-5000") - g("400-2000");
+    const air = g("5000-12000");
+    const low = g("60-150");
+    const mid = g("400-2000");
+    if (low > mid + 2.5 && f.stereo_width_db > -18) return "club";
+    if (vocalMid > 1.2 && f.stereo_width_db > -16) return "suno";
+    if (air < mid - 4.5) return "bright";
+    if (f.centroid_hz != null && f.centroid_hz < 1900 && vocalMid > 0.3) return "warm";
+    return "auto";
+  }
   async function processAsyncV2(xIn, sr, opts, onStatus) {
     opts = opts || {}; onStatus = onStatus || (() => {});
-    const prof = PROFILES[opts.profile || "auto"] || PROFILES.auto;
+    let prof = PROFILES[opts.profile || "auto"] || PROFILES.auto;
     const k = clip(opts.intensity == null ? 1 : opts.intensity, 0, 1.5);
-    let x = { L: new Float32Array(xIn.L), R: new Float32Array(xIn.R), n: xIn.n };
+    const x = xIn;
     onStatus("Анализ трека (v2)…");
     const featsIn = E.analyze(x, sr);
     const glassBefore = glassExcess(featsIn);
     const widthBefore = featsIn.stereo_width_db;
     const hasUser = !!opts.params;
+    let autoProfile = null;
+    if (!hasUser && prof.name === "auto") {
+      const picked = pickProfileAuto(featsIn);
+      if (picked !== "auto") { prof = PROFILES[picked]; autoProfile = picked; }
+    }
     let p = hasUser ? E.sanitize(JSON.parse(JSON.stringify(opts.params))) : E.predict(featsIn, sr);
     if (hasUser) {
       p._user = true;
@@ -345,11 +363,16 @@
       }
       await new Promise(r => setTimeout(r, 0));
     }
-    x = null;
     const y2 = best.y;
     best.y = null;
+    let wScale = opts.widthScale == null ? 1 : clip(+opts.widthScale, 0.7, 1.5);
+    let autoWidth = null;
+    if (!opts.noAutoWidth) {
+      if (widthBefore < -14 && wScale < 1.25) { wScale = 1.25; autoWidth = "стерео-база узкая (" + widthBefore.toFixed(1) + " dB) — расширил на " + Math.round((wScale - 1) * 100) + "%"; }
+      else if (widthBefore > -6 && wScale > 0.85) { wScale = 0.85; autoWidth = "стерео слишком широкая (" + widthBefore.toFixed(1) + " dB) — сузил, центр собран"; }
+    }
     onStatus("Профиль звука: " + prof.label + " (сила " + Math.round(k * 100) + "%)…");
-    await enhanceStream(y2, sr, prof, k, { stemMul: 1, punchMul: 1, widthScale: opts.widthScale, noGlue: opts.noGlue });
+    await enhanceStream(y2, sr, prof, k, { stemMul: 1, punchMul: 1, widthScale: wScale, noGlue: opts.noGlue });
     const ft2 = E.analyze(y2, sr);
     const tgtLufs = best.p.target_lufs != null ? best.p.target_lufs : (prof.lufs != null ? prof.lufs : -14);
     let dr = clip(tgtLufs - ft2.lufs, -6, 6);
@@ -367,10 +390,12 @@
       if (glassAfter < glassBefore - 0.3) notes.push("«стекло» 2–5 кГц снижено на " + (glassBefore - glassAfter).toFixed(1) + " dB относительно середины");
       else notes.push("«стекло» удержано (без роста относительно середины)");
     }
-    if (prof.width > 1) notes.push("стерео-база: " + widthBefore.toFixed(1) + " → " + ftF.stereo_width_db.toFixed(1) + " dB");
+    if (autoProfile) notes.push("профиль подобран автоматически по анализу: " + prof.label);
+    if (autoWidth) notes.push(autoWidth + " (было " + widthBefore.toFixed(1) + " → стало " + ftF.stereo_width_db.toFixed(1) + " dB)");
+    else if (prof.width > 1) notes.push("стерео-база: " + widthBefore.toFixed(1) + " → " + ftF.stereo_width_db.toFixed(1) + " dB");
     if (prof.warm > 0.3) notes.push("тёплая сатурация (2-я гармоника) включена");
     const result = {
-      profile: prof.name, intensity: k,
+      profile: prof.name, profile_label: prof.label, intensity: k,
       params: used,
       loss: best.L,
       before: E.publicFeats(featsIn),
@@ -453,6 +478,101 @@
     main.result = res;
     return main;
   }
+  const WL_EDGES = [35, 90, 180, 380, 800, 1600, 3200, 6400, 12000];
+  const WL_CURVE = [-1.0, -0.5, 0, 0.5, 0, -0.5, 0, 1.0, 1.5, 0.5];
+  const WL_CHUNK = 65536;
+  async function waveletPolish(x, sr, opts, onStatus) {
+    opts = opts || {}; onStatus = onStatus || (() => {});
+    const targetLufs = opts.target_lufs != null ? opts.target_lufs : -14;
+    const ceiling = opts.ceiling_dbtp != null ? opts.ceiling_dbtp : -1;
+    const n = x.n, NB = WL_CURVE.length;
+    const C = [];
+    for (let b = 0; b < NB; b++) {
+      const cs = [];
+      if (b > 0) { cs.push(E.butter2(sr, WL_EDGES[b - 1], "hp")); cs.push(E.butter2(sr, WL_EDGES[b - 1], "hp")); }
+      if (b < NB - 1) { cs.push(E.butter2(sr, WL_EDGES[b], "lp")); cs.push(E.butter2(sr, WL_EDGES[b], "lp")); }
+      C.push(cs);
+    }
+    const mkStates = () => C.map(cs => cs.map(() => mkBq()));
+    const stL = mkStates(), stR = mkStates();
+    const csA = envCoef(40, sr), crA = envCoef(500, sr);
+    const csG = envCoef(30, sr), crG = envCoef(300, sr);
+    const envL = C.map(() => mkEnvSt()), envR = C.map(() => mkEnvSt());
+    const gainSt = C.map(() => ({ g: 1, init: false }));
+    const energy = new Float64Array(NB);
+    const bandFilter = (v, b, sts) => {
+      const cs = C[b], st = sts[b];
+      let y = v;
+      for (let i = 0; i < cs.length; i++) y = bq(st[i], cs[i][0], cs[i][1], y);
+      return y;
+    };
+    const resetStates = sts => { for (const ch of sts) for (const s of ch) { s.x1 = 0; s.x2 = 0; s.y1 = 0; s.y2 = 0; } };
+    for (let c0 = 0; c0 < n; c0 += WL_CHUNK) {
+      const c1 = Math.min(n, c0 + WL_CHUNK);
+      for (let b = 0; b < NB; b++) {
+        for (let i = c0; i < c1; i++) {
+          const yL = bandFilter(x.L[i], b, stL);
+          const yR = bandFilter(x.R[i], b, stR);
+          energy[b] += yL * yL + yR * yR;
+        }
+      }
+      if ((c0 / WL_CHUNK) % 4 === 0) {
+        onStatus("Wavelet-полировка: анализ спектра…", Math.round(c0 / n * 40));
+        await new Promise(r => setTimeout(r, 0));
+      }
+    }
+    const lvl = new Float64Array(NB);
+    let mean = 0;
+    for (let b = 0; b < NB; b++) { lvl[b] = 10 * Math.log10(energy[b] / (2 * n) + EPS); mean += lvl[b]; }
+    mean /= NB;
+    const staticDb = new Float64Array(NB);
+    for (let b = 0; b < NB; b++) staticDb[b] = clip(WL_CURVE[b] - (lvl[b] - mean), -2.5, 2.5);
+    resetStates(stL); resetStates(stR);
+    for (const e of envL) { e.g = 0; e.init = false; }
+    for (const e of envR) { e.g = 0; e.init = false; }
+    const accL = new Float64Array(WL_CHUNK);
+    const accR = new Float64Array(WL_CHUNK);
+    for (let c0 = 0; c0 < n; c0 += WL_CHUNK) {
+      const c1 = Math.min(n, c0 + WL_CHUNK), len = c1 - c0;
+      accL.fill(0, 0, len); accR.fill(0, 0, len);
+      for (let b = 0; b < NB; b++) {
+        const sg = db2lin(staticDb[b]);
+        for (let i = 0; i < len; i++) {
+          const yL = bandFilter(x.L[c0 + i], b, stL);
+          const yR = bandFilter(x.R[c0 + i], b, stR);
+          const eL = envStep(envL[b], yL, csA, crA);
+          const eR = envStep(envR[b], yR, csA, crA);
+          const dev = 10 * Math.log10(Math.max((eL * eL + eR * eR) / 2, EPS)) - lvl[b];
+          const down = clip(dev - 0.5, 0, 4) * 0.7;
+          const gT = db2lin(-down) * sg;
+          const gs = gainSt[b];
+          if (!gs.init) { gs.g = gT; gs.init = true; }
+          else gs.g += (gT < gs.g ? csG : crG) * (gT - gs.g);
+          accL[i] += yL * gs.g;
+          accR[i] += yR * gs.g;
+        }
+      }
+      for (let i = 0; i < len; i++) { x.L[c0 + i] = accL[i]; x.R[c0 + i] = accR[i]; }
+      if ((c0 / WL_CHUNK) % 2 === 0) {
+        onStatus("Wavelet-полировка: динамическое выравнивание…", 40 + Math.round(c0 / n * 55));
+        await new Promise(r => setTimeout(r, 0));
+      }
+    }
+    const ln0 = E.lufsGated(x, sr);
+    const gn = db2lin(clip(targetLufs - ln0, -12, 12));
+    for (let i = 0; i < n; i++) { x.L[i] *= gn; x.R[i] *= gn; }
+    E.limitTo(x, sr, ceiling);
+    let ln = ln0;
+    for (let k = 0; k < 3; k++) {
+      ln = E.lufsGated(x, sr);
+      const need = clip(targetLufs - ln, -6, 6);
+      if (Math.abs(need) < 0.1) break;
+      const g2 = db2lin(need);
+      for (let i = 0; i < n; i++) { x.L[i] *= g2; x.R[i] *= g2; }
+      E.limitTo(x, sr, ceiling);
+    }
+    return { static_db: Array.from(staticDb), lufs: ln };
+  }
   function remixStems(masters, sr, levels) {
     const names = Object.keys(masters || {}).filter(nm => masters[nm] && masters[nm].n);
     if (!names.length) return null;
@@ -474,6 +594,6 @@
     processAsyncV2, masterStemsAsyncV2, processFullV2,
     glassExcess, bandPass, mkEnv, widthSimple, punch, warmSat, airShelf,
     enhanceStream, remixStems,
-    STEM_SHARE_TARGET, STEM_GAIN_CAP,
+    STEM_SHARE_TARGET, STEM_GAIN_CAP, waveletPolish, pickProfileAuto,
   };
 });

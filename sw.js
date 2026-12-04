@@ -1,5 +1,5 @@
 /* MasterEngine service worker — offline + instant loads + auto-updates. */
-const VERSION = "me-v9";
+const VERSION = "me-v10";
 const BASE = new URL("./", self.location.href);
 const ASSETS = [
   "./",
